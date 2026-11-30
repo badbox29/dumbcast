@@ -11,7 +11,6 @@
 
 // Feed definitions, safe fetching (SSRF guards) and a dependency-free RSS/Atom parser.
 
-const MAX_BYTES = 2_000_000;
 const TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 3;
 // Some news sites (Google News especially) refuse obvious bot user agents from cloud IPs.
@@ -48,6 +47,27 @@ const STATES = {
   RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
   VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
 };
+// One dependable statehouse newsroom per state (mostly the nonprofit States Newsroom network, plus CalMatters,
+// CT Mirror, VTDigger and others), fetched directly. Search feeds (Bing, Google) fill in local news, but they
+// often refuse or time out from Cloudflare. A dead URL here only costs that source; /api/admin/run reports it.
+const STATE_FEEDS = {
+  AL: "https://alabamareflector.com/feed/", AK: "https://alaskabeacon.com/feed/", AZ: "https://azmirror.com/feed/",
+  AR: "https://arkansasadvocate.com/feed/", CA: "https://calmatters.org/feed/", CO: "https://coloradonewsline.com/feed/",
+  CT: "https://ctmirror.org/feed/", FL: "https://floridaphoenix.com/feed/", GA: "https://georgiarecorder.com/feed/",
+  HI: "https://www.civilbeat.org/feed/", ID: "https://idahocapitalsun.com/feed/", IN: "https://indianacapitalchronicle.com/feed/",
+  IA: "https://iowacapitaldispatch.com/feed/", KS: "https://kansasreflector.com/feed/", KY: "https://kentuckylantern.com/feed/",
+  LA: "https://lailluminator.com/feed/", ME: "https://mainemorningstar.com/feed/", MD: "https://marylandmatters.org/feed/",
+  MI: "https://michiganadvance.com/feed/", MN: "https://minnesotareformer.com/feed/", MS: "https://mississippitoday.org/feed/",
+  MO: "https://missouriindependent.com/feed/", MT: "https://dailymontanan.com/feed/", NE: "https://nebraskaexaminer.com/feed/",
+  NV: "https://nevadacurrent.com/feed/", NH: "https://newhampshirebulletin.com/feed/", NJ: "https://newjerseymonitor.com/feed/",
+  NM: "https://sourcenm.com/feed/", NC: "https://ncnewsline.com/feed/", ND: "https://northdakotamonitor.com/feed/",
+  OH: "https://ohiocapitaljournal.com/feed/", OK: "https://oklahomavoice.com/feed/", OR: "https://oregoncapitalchronicle.com/feed/",
+  PA: "https://penncapital-star.com/feed/", RI: "https://rhodeislandcurrent.com/feed/", SC: "https://scdailygazette.com/feed/",
+  SD: "https://southdakotasearchlight.com/feed/", TN: "https://tennesseelookout.com/feed/", UT: "https://utahnewsdispatch.com/feed/",
+  VT: "https://vtdigger.org/feed/", VA: "https://virginiamercury.com/feed/", WA: "https://washingtonstatestandard.com/feed/",
+  WV: "https://westvirginiawatch.com/feed/", WI: "https://wisconsinexaminer.com/feed/", WY: "https://wyofile.com/feed/",
+};
+
 // Disambiguate names that collide with countries or cities in news search.
 const STATE_QUERY = { GA: "Georgia state", WA: "Washington state", NY: "New York state", DC: "Washington DC" };
 
@@ -56,7 +76,7 @@ const WORLD = {
   feeds: [
     `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`,
     "https://feeds.bbci.co.uk/news/world/rss.xml",
-    "https://www.aljazeera.com/xml/rss/all.xml",
+    "https://feeds.npr.org/1004/rss.xml",
   ],
 };
 // Google News often answers 503 to Cloudflare, so national news comes straight from a spread of outlets
@@ -88,9 +108,9 @@ function stateDef(code) {
   const q = STATE_QUERY[code] || name;
   return {
     key: `st:${code}`, kind: "state", label: name,
-    // Bing News for general + government-heavy state news (where most "reasoning events" live), and
-    // Google News as a third source when it isn't refusing Cloudflare.
-    feeds: [bingNews(q), bingNews(`${q} governor OR legislature OR county OR court`), gnSearch(q)],
+    // Statehouse newsroom (government decisions: where most "reasoning events" live) + general state news
+    // from Bing, + Google News when it isn't refusing Cloudflare.
+    feeds: [STATE_FEEDS[code], bingNews(q), gnSearch(q)].filter(Boolean),
   };
 }
 
@@ -142,21 +162,22 @@ async function fetchText(url) {
   throw new Error("Too many redirects");
 }
 
+// Reads at most PARSE_BYTES. Full-text feeds (WordPress) can run over 1 MB; the newest items come first, and
+// the parser only uses complete <item> blocks, so a truncated read is safe and saves CPU.
+const PARSE_BYTES = 500_000;
 async function readCapped(res) {
-  if (Number(res.headers.get("content-length") || 0) > MAX_BYTES) throw new Error("Feed is too large");
   if (!res.body) return "";
   const reader = res.body.getReader();
   const chunks = []; let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    total += value.byteLength;
-    if (total > MAX_BYTES) { await reader.cancel(); throw new Error("Feed is too large"); }
-    chunks.push(value);
+    chunks.push(value); total += value.byteLength;
+    if (total >= PARSE_BYTES) { await reader.cancel().catch(() => {}); break; }
   }
   const buf = new Uint8Array(total); let off = 0;
   for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
-  return new TextDecoder("utf-8").decode(buf);
+  return new TextDecoder("utf-8").decode(buf.subarray(0, Math.min(total, PARSE_BYTES)));
 }
 
 // ---------- parsing ----------
@@ -808,12 +829,14 @@ async function usageReport(env) {
 const MIN_BASELINE = 72;       // ~3 days of hourly readings before a scope uses its own normal
 const WINDOW = 14 * 86400;            // baseline window ("climate normal")
 const OUTLOOK_WINDOW = 28 * 86400;
-const PRIOR = { mean: 3.0, sd: 1.2 }; // before any data exists anywhere
+const PRIOR = { mean: 1.0, sd: 0.8 }; // real headlines mostly score 0-2 of 15; only used before any history exists
 const SD_FLOOR = 0.35;
 
 // Feels like = Actual IQ (or 100 before there is one) minus 15 per standard deviation of extra headline dumbness.
+// b.damp (0-1) shrinks the swing while an area has no reliable history, so a brand-new area reads close to
+// its Actual IQ instead of swinging wildly against a guessed normal.
 const feelsLike = (mean, b, anchor = 100) =>
-  Math.max(50, Math.min(145, Math.round(anchor - 15 * ((mean - b.mean) / b.sd))));
+  Math.max(50, Math.min(145, Math.round(anchor - 15 * (b.damp ?? 1) * ((mean - b.mean) / b.sd))));
 
 async function rawBaseline(env, key, t, memo) {
   if (memo.has(key)) return memo.get(key);
@@ -837,7 +860,11 @@ async function baselineFor(env, key, t, memo) {
       return { mean: b.mean, sd: b.sd, from: k, calibrating: k !== key, progress: Math.min(1, own.n / MIN_BASELINE) };
     }
   }
-  return { ...PRIOR, from: "prior", calibrating: true, progress: Math.min(1, own.n / MIN_BASELINE) };
+  // No area in the chain has enough history yet: compare against this area's own short history if it has a
+  // few hours of it (else a rough prior), and fade the swing in as readings accumulate.
+  const progress = Math.min(1, own.n / MIN_BASELINE);
+  const base = own.n >= 6 ? { mean: own.mean, sd: Math.max(own.sd, 0.5) } : PRIOR;
+  return { ...base, damp: progress, from: own.n >= 6 ? "early" : "prior", calibrating: true, progress };
 }
 
 function summarize(headlines) {
@@ -1178,7 +1205,7 @@ async function runCycle(env, { force = false } = {}) {
   ).bind(t - 14 * 86400).all();
   let used = 0; const done = [];
   for (const s of results || []) {
-    const nFeeds = JSON.parse(s.feeds).length;
+    const nFeeds = feedsFor(s.key, s.feeds).length;
     if (used + nFeeds > budget) break;
     if (!force && s.last_run_at && t - s.last_run_at < 45 * 60) continue;
     // Back off on feeds that keep failing: after 3 failures, only retry every 6 hours.
@@ -1196,25 +1223,42 @@ async function runCycle(env, { force = false } = {}) {
   return { ran: done.length, fetches: used, results: done };
 }
 
+// Built-in areas always use the feed list in this file, so updating worker.js updates them too.
+const sourceName = url => {
+  try { const u = new URL(url); return u.hostname.replace(/^(www|feeds|moxie)\./, "") + (u.hostname.includes("google") || u.hostname.includes("bing") ? " search" : ""); }
+  catch { return url.slice(0, 40); }
+};
+function feedsFor(key, stored) {
+  if (key === "world") return WORLD.feeds;
+  if (key === "us") return NATIONAL.feeds;
+  if (key.startsWith("st:")) return stateDef(key.slice(3)).feeds;
+  return JSON.parse(stored || "[]");
+}
+
 async function runScope(env, key) {
   const s = await env.DB.prepare("SELECT key, feeds FROM scopes WHERE key=?").bind(key).first();
   if (!s) throw new Error("Unknown scope");
-  // Built-in areas always use the feed list in this file, so updating worker.js updates them too.
-  const feeds = key === "world" ? WORLD.feeds : key === "us" ? NATIONAL.feeds
-    : key.startsWith("st:") ? stateDef(key.slice(3)).feeds : JSON.parse(s.feeds);
+  const feeds = feedsFor(key, s.feeds);
   const limit = Number(env.HEADLINES_PER_SCOPE || 30);
   const t = now();
 
   const fetched = await Promise.allSettled(feeds.map(f => fetchText(f).then(x => parseFeed(x, 60))));
-  const all = [], errors = [];
-  for (const r of fetched) {
-    if (r.status === "fulfilled") all.push(...r.value.items.map(it => ({ ...it, source: it.source || r.value.title || "" })));
-    else errors.push(r.reason?.message || "fetch failed");
-  }
+  const all = [], errors = [], sources = [];
+  fetched.forEach((r, i) => {
+    const name = sourceName(feeds[i]);
+    if (r.status === "fulfilled") {
+      all.push(...r.value.items.map(it => ({ ...it, source: it.source || r.value.title || "" })));
+      sources.push(`${name}: ${r.value.items.length}`);
+      if (!r.value.items.length) errors.push(`${name}: no items`);
+    } else {
+      const msg = r.reason?.message || "fetch failed";
+      sources.push(`${name}: ${msg}`); errors.push(`${name}: ${msg}`);
+    }
+  });
   const fail = async msg => {
     await env.DB.prepare("UPDATE scopes SET last_run_at=?, fail_count=fail_count+1, last_error=? WHERE key=?")
       .bind(t, String(msg).slice(0, 300), key).run();
-    return { n: 0, errors: [msg] };
+    return { n: 0, sources, errors: [msg] };
   };
   if (!all.length) return fail(errors.join("; ") || "No headlines found");
 
@@ -1270,7 +1314,7 @@ async function runScope(env, key) {
   if (errors.length) console.log(`${key}: ${scored.length} headlines; source problems: ${errors.join("; ")}`);
   stmts.push(env.DB.prepare("UPDATE scopes SET last_run_at=?, fail_count=0, last_error=NULL WHERE key=?").bind(t, key));
   await env.DB.batch(stmts);
-  return { n: scored.length, mean: Number(mean.toFixed(2)), errors };
+  return { n: scored.length, mean: Number(mean.toFixed(2)), sources, ...(errors.length ? { problems: errors } : {}) };
 }
 
 // ---------- weekly drift check ----------
