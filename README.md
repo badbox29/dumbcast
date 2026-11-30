@@ -30,6 +30,8 @@ the same way as [Rounds](https://github.com/badbox29/rounds).
 - **Custom RSS/Atom feeds**, scored into a personal "My Feeds" reading. They never affect the
   official numbers.
 - **Demo mode** with sample data whenever no Worker is connected.
+- **Move to another device:** ⚙︎ → Copy setup gives one code with your locations, feeds and Worker URL;
+  Paste setup on the other device adds them. Nothing is stored server-side.
 
 ---
 
