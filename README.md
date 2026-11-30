@@ -216,6 +216,31 @@ D1 tables, all created automatically:
 | `actual_audits`, `calibration` | Weekly quality checks | Kept |
 | `rate_limits` | Per-IP write timestamps | 1 day |
 
+## News sources
+
+| Area | Sources (fetched hourly) |
+|---|---|
+| World | BBC World, NPR World, Google News World |
+| National | NPR, CBS News, Fox News, PBS NewsHour, The Hill, Google News Top Stories |
+| State | That state's statehouse newsroom (mostly the nonprofit States Newsroom network; CalMatters, CT Mirror, VTDigger, Civil Beat, Mississippi Today, WyoFile), Bing News search, Google News search |
+
+Google News, and sometimes Bing, refuse or time out on requests from Cloudflare. That's why every area has
+direct feeds and the search feeds are extras. A custom domain doesn't help, because outbound requests still
+come from Cloudflare's IPs. Texas, Illinois, New York, Delaware, Massachusetts and DC have no statehouse feed
+listed yet, so they rely on search. Add one in `STATE_FEEDS` in `worker.js`.
+
+**Balance:** the national mix runs left to right of center on purpose. Statehouse newsrooms focus on
+government decisions, which is what Actual IQ scores, but the States Newsroom network is generally seen as
+left-leaning. The neutrality rules in the prompt, the mixed search feeds, and the weekly audit are the
+counterweights. If a state's readings look lopsided, add a second local source.
+
+Check what each source returned on the last run:
+
+```bash
+curl -X POST $W/api/admin/run -H "Authorization: Bearer $T"
+# → "sources": ["georgiarecorder.com: 9", "bing.com search: 10", "news.google.com search: Feed returned HTTP 503"]
+```
+
 ## Notes
 
 - With many active states, feed fetches exceed the Workers **Free** plan's per-run subrequest
