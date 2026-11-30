@@ -1,0 +1,532 @@
+/**
+ * DumbCast — app
+ * Talks to the DumbCast Worker (worker/worker.js). No Worker URL is built into the code: each browser
+ * stores its own (Settings → Worker). Until one is set, the app runs on built-in sample data.
+ */
+"use strict";
+
+// ---------------- config & state ----------------
+const STATES = {AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"District of Columbia",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Michigan",MN:"Minnesota",MS:"Mississippi",MO:"Missouri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",NJ:"New Jersey",NM:"New Mexico",NY:"New York",NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",OR:"Oregon",PA:"Pennsylvania",RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"};
+const DIMS5 = { L: ["Logical coherence", .25], F: ["Evidence & facts", .25], D: ["Decision quality", .20], H: ["Intellectual humility", .15], C: ["Critical thinking", .15] };
+const MAX_LOCS = 8, MAX_FEEDS = 10;
+const DIM = {
+  c: { e: "🤡", n: "Clickbait", wind: "Gusting clickbait off the headline desk" },
+  a: { e: "🌪️", n: "Absurd", wind: "Bizarre crosswinds out of Florida" },
+  o: { e: "😡", n: "Outrage", wind: "Outrage gusts off the opinion pages" },
+  t: { e: "🥱", n: "Trivial", wind: "Light trivia drifting in from social media" },
+  x: { e: "🌀", n: "Incoherent", wind: "Swirling word salad, direction unclear" },
+};
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("dumbcast:" + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("dumbcast:" + k, JSON.stringify(v)); } catch {} },
+};
+let state = {
+  demo: false,
+  locations: store.get("locations", null),
+  feeds: store.get("feeds", []),
+  sel: store.get("sel", 0),
+  tier: (t => t === "local" ? "state" : t)(store.get("tier", "state")),
+  filter: "all", sort: "dumb", showAll: false,
+  data: null,
+};
+
+// ---------------- helpers ----------------
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v;
+    else if (k === "style") n.setAttribute("style", v);
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return n;
+}
+// replaceChildren() would print skipped (null) sections as the text "null"; drop them first.
+const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
+const safeHref = u => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+const ago = ts => { if (!ts) return ""; const s = Date.now() / 1000 - ts; if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + "m ago"; if (s < 86400) return Math.round(s / 3600) + "h ago"; return Math.round(s / 86400) + "d ago"; };
+const scoreColor = t => t <= 2 ? "#7cc4ff" : t <= 5 ? "#8fe3b0" : t <= 8 ? "#ffe27a" : t <= 11 ? "#ffad5c" : "#ff6b6b";
+
+function condition(f) {
+  if (f >= 115) return ["🧠", "Brilliantly clear", "Rare conditions. Enjoy them while they last."];
+  if (f >= 105) return ["☀️", "Mostly lucid", "Pleasant thinking weather. Light sense in the forecast."];
+  if (f >= 95)  return ["⛅", "Seasonal normal", "Typical levels of nonsense for this time of year."];
+  if (f >= 85)  return ["🌧️", "Scattered nonsense", "Keep a skeptic handy if you're heading online."];
+  if (f >= 75)  return ["⛈️", "Stupidity Watch", "Conditions are favorable for hot takes. Limit exposure to comment sections."];
+  if (f >= 65)  return ["🌪️", "Stupidity Warning", "Dangerous levels of dumb observed. Shelter away from cable news."];
+  return ["☄️", "Extreme Stupidity Emergency", "Do not attempt to reason with anyone today."];
+}
+function sky(f) {
+  const stops = [[60,"#5a2e2e","#1e0f12"],[72,"#6b4a3a","#231a20"],[82,"#5b6475","#23293a"],[92,"#4f6f99","#1f3152"],[102,"#3a6fb5","#1c3561"],[115,"#47a0f0","#1d4f99"],[145,"#5fc0ff","#2a6dc4"]];
+  const s = stops.find(x => f <= x[0]) || stops[stops.length - 1];
+  document.documentElement.style.setProperty("--sky1", s[1]);
+  document.documentElement.style.setProperty("--sky2", s[2]);
+  document.querySelector('meta[name="theme-color"]').content = s[1];
+}
+
+// ---------------- API (live or demo) ----------------
+// The Worker's ALLOWED_ORIGINS must include this site's origin (e.g. https://badbox29.github.io).
+const workerUrl = () => (store.get("workerUrl", "") || "").trim().replace(/\/+$/, "");
+async function api(path, opts) {
+  if (state.demo) return Demo.handle(path, opts);
+  const r = await fetch(workerUrl() + path, opts);
+  const j = await r.json().catch(() => ({ error: "Bad response" }));
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+async function testWorker(base) {
+  if (!safeHref(base)) return { ok: false, error: "Enter a full https:// URL" };
+  try {
+    const r = await fetch(base.replace(/\/+$/, "") + "/api/health", { signal: AbortSignal.timeout(5000) });
+    const j = await r.json();
+    return j && j.app === "dumbcast" ? { ok: true, info: j } : { ok: false, error: "That URL isn't a DumbCast Worker" };
+  } catch (e) { return { ok: false, error: "Couldn't reach it: " + e.message }; }
+}
+async function detect() {
+  const base = workerUrl();
+  state.demo = !base || !(await testWorker(base)).ok;
+  $("demo").hidden = !state.demo;
+}
+const register = body => api("/api/scopes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function ensureKeys() {
+  // Locations store their server scope keys; (re)register anything missing.
+  for (const L of state.locations) {
+    if (!L.stKey) L.stKey = (await register({ kind: "state", state: L.state })).key;
+  }
+  store.set("locations", state.locations);
+}
+
+async function refresh() {
+  try {
+    await ensureKeys();
+    const scopes = new Set();
+    scopes.add("us");
+    for (const L of state.locations) scopes.add(L.stKey);
+    const qs = new URLSearchParams({ scopes: [...scopes].join(","), mine: state.feeds.map(f => f.key).join(",") });
+    state.data = await api("/api/forecast?" + qs);
+    // Server may have pruned a scope: re-register next round.
+    let dirty = false;
+    for (const L of state.locations) {
+      if (state.data.scopes[L.stKey]?.missing) { L.stKey = null; dirty = true; }
+    }
+    if (dirty) { store.set("locations", state.locations); setTimeout(refresh, 500); }
+    render();
+  } catch (e) {
+    $("main").replaceChildren(el("div", { class: "empty" }, "Couldn't reach the forecast: " + e.message));
+  }
+}
+
+// ---------------- rendering ----------------
+function current() {
+  const L = state.locations[state.sel] || state.locations[0];
+  const d = state.data; if (!d) return { L };
+  const S = d.scopes;
+  return {
+    L,
+    world: S.world,
+    national: S.us,
+    state: S[L.stKey],
+    mine: d.mine,
+  };
+}
+
+function render() {
+  // location pills
+  $("locs").replaceChildren(...state.locations.map((L, i) =>
+    el("button", { class: "pill" + (i === state.sel ? " on" : ""), onclick: () => { state.sel = i; store.set("sel", i); state.showAll = false; render(); } }, L.label)));
+  for (const b of $("tiers").children) b.classList.toggle("on", b.dataset.t === state.tier);
+
+  const c = current();
+  const r = c[state.tier];
+  const main = $("main");
+  const placeName = { world: "Planet Earth", national: "United States", state: STATES[c.L.state] || c.L.state, mine: "My Feeds" }[state.tier];
+  if (state.tier === "mine" && (!r || r.empty)) return main.replaceChildren(hero0(placeName, "Add your own RSS feeds in ⚙︎ to get a personal news-diet forecast."));
+  if (!r || r.pending) return main.replaceChildren(hero0(placeName, "Taking the first reading… this usually takes under a minute. Pull to refresh or check back shortly."));
+  if (r.missing) return main.replaceChildren(hero0(placeName, "Re-registering this place…"));
+
+  sky(r.feels);
+  const [icon, cond, advice] = condition(r.feels);
+  const trend = r.trend > 0 ? `↑${r.trend} in 3h` : r.trend < 0 ? `↓${-r.trend} in 3h (dumbening)` : "steady";
+  const heroEl = el("section", { class: "hero" },
+    el("div", { class: "place" }, placeName),
+    el("div", { class: "sub" }, state.tier === "world" ? "Global headlines" : state.tier === "mine" ? `${state.feeds.length} feed${state.feeds.length === 1 ? "" : "s"}` : c.L.label),
+    el("div", { class: "big" }, String(r.feels), el("small", {}, "Feels like")),
+    el("div", { class: "cond" }, `${icon} ${cond}`),
+    actualButton(r),
+    el("div", { class: "meta" }, `${r.feels24 != null ? "24h avg feels like " + r.feels24 + " · " : ""}${trend}`),
+    r.baseline?.calibrating ? el("span", { class: "chip" }, `Calibrating ${Math.round((r.baseline.progress || 0) * 100)}% · using ${r.baseline.from === "prior" ? "default" : r.baseline.from.split(":")[0] === "nat" ? "national" : "world"} normal`) : null,
+  );
+
+  const adv = el("div", { class: "card advisory", style: `border-left-color:${scoreColor(Math.round((100 - r.feels) / 3 + 5))}` },
+    el("b", {}, r.feels < 85 ? `⚠️ ${cond} in effect` : `${icon} ${cond}`), el("span", {}, advice));
+
+  const dom = Object.entries(r.dims || {}).sort((a, b) => b[1] - a[1])[0] || ["c", 0];
+  const tiles = el("div", { class: "tiles" },
+    tile("Chance of hot takes", r.hotTakes + "%", "Headlines with strong outrage or bait"),
+    tile("Wind", Math.round(dom[1] * 15) + " mph", DIM[dom[0]].wind),
+    tile("BS index", (r.dims.c * 10 / 3).toFixed(1), "Clickbait level, 0–10"),
+    tile("Florida Man index", (r.dims.a * 10 / 3).toFixed(1), "Absurdity of events, 0–10"),
+  );
+
+  fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c), headlinesCard(r));
+  $("foot").textContent = `Updated ${ago(r.updated)} · scored by ${state.data.scorer}${r.lastError ? " · some feeds failed" : ""}`;
+}
+
+function actualButton(r) {
+  if (state.tier === "mine") return el("div", { class: "meta" }, "Actual IQ isn't scored for custom feeds");
+  if (!r.actual) return el("div", { class: "meta" }, "Actual IQ: first daily report arrives after 6 AM Eastern");
+  const a = r.actual;
+  return el("button", { class: "actual-btn", onclick: () => openReport(r.key, placeNameFor(r.key)) },
+    "Actual IQ ", el("b", {}, String(a.iq)), ` · ${a.n} event${a.n === 1 ? "" : "s"} · ${a.confidenceLabel} confidence ›`);
+}
+const placeNameFor = k => k === "world" ? "World" : k === "us" ? "United States" : STATES[k.slice(3)] || k;
+
+function hero0(place, text) {
+  sky(100);
+  return el("div", {}, el("section", { class: "hero" }, el("div", { class: "place" }, place), el("div", { class: "big" }, "—")), el("div", { class: "card empty" }, text));
+}
+function tile(h, v, d) { return el("div", { class: "card" }, el("h3", {}, h), el("div", { class: "tile-v" }, v), el("div", { class: "tile-d" }, d)); }
+
+function sparkCard(r) {
+  const pts = r.history || [];
+  if (pts.length < 2) return null;
+  const W = 300, H = 70, lo = Math.min(...pts.map(p => p.feels), 90) - 3, hi = Math.max(...pts.map(p => p.feels), 110) + 3;
+  const x = i => (i / (pts.length - 1)) * W, y = f => H - ((f - lo) / (hi - lo)) * H;
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.feels).toFixed(1)}`).join(" ");
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.setAttribute("class", "spark");
+  const base = document.createElementNS(NS, "line");
+  Object.entries({ x1: 0, x2: W, y1: y(100), y2: y(100), stroke: "rgba(255,255,255,.3)", "stroke-dasharray": "4 4", "stroke-width": 1 }).forEach(([k, v]) => base.setAttribute(k, v));
+  const path = document.createElementNS(NS, "path");
+  Object.entries({ d, fill: "none", stroke: "#fff", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }).forEach(([k, v]) => path.setAttribute(k, v));
+  svg.append(base, path);
+  const fmt = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric" });
+  return el("div", { class: "card" }, el("h3", {}, "Last 24 hours · dashed line = 100"), svg,
+    el("div", { class: "spark-axis" }, el("span", {}, fmt(pts[0].ts)), el("span", {}, `low ${Math.min(...pts.map(p => p.feels))} · high ${Math.max(...pts.map(p => p.feels))}`), el("span", {}, "now")));
+}
+
+function outlookCard(r) {
+  const o = r.outlook || [];
+  if (!o.length) return null;
+  const rows = o.map(d => {
+    const f = d.feels;
+    const [ic] = f == null ? ["·"] : condition(f);
+    const pct = f == null ? 0 : Math.max(4, Math.min(100, (f - 55) / 90 * 100));
+    return el("div", { class: "outlook-row" }, el("span", {}, DAYS[d.dow]), el("span", {}, ic),
+      el("div", { class: "bar" }, el("i", { style: `width:${pct}%;background:${f == null ? "transparent" : scoreColor(Math.round((100 - f) / 3 + 5))}` })),
+      el("span", { class: "num" }, f == null ? "—" : f));
+  });
+  const hasAny = o.some(d => d.feels != null);
+  return el("div", { class: "card" }, el("h3", {}, "5-day outlook"), ...rows,
+    hasAny ? null : el("div", { class: "tile-d", style: "margin-top:6px" }, "Needs about a week of history. Check back soon."));
+}
+
+function compareCard(c) {
+  const tiers = [["World", c.world], ["National", c.national], ["State", c.state], ["My Feeds", c.mine]].filter(([, r]) => r && r.feels != null);
+  if (tiers.length < 2) return null;
+  const mine = c[state.tier];
+  const rows = tiers.map(([n, r]) => {
+    const diff = r.feels - mine.feels;
+    const rel = r === mine ? "you are here" : diff === 0 ? "same" : `${Math.abs(diff)} pt${Math.abs(diff) === 1 ? "" : "s"} ${diff > 0 ? "smarter" : "dumber"}`;
+    return el("div", { class: "cmp" }, el("span", {}, `${condition(r.feels)[0]} ${n}`), el("span", {}, el("b", {}, r.feels), " ", el("em", {}, rel)));
+  });
+  return el("div", { class: "card" }, el("h3", {}, "Compared to here"), ...rows);
+}
+
+function headlinesCard(r) {
+  let list = (r.headlines || []).slice();
+  if (state.filter !== "all") list = list.filter(h => h[state.filter] >= 2);
+  list.sort((a, b) => state.sort === "dumb" ? b.total - a.total : a.total - b.total);
+  const shown = state.showAll ? list : list.slice(0, 8);
+  const chip = (k, label) => el("button", { class: "pill" + (state.filter === k ? " on" : ""), onclick: () => { state.filter = k; state.showAll = false; render(); } }, label);
+  const filters = el("div", { class: "filters" },
+    el("button", { class: "pill on", onclick: () => { state.sort = state.sort === "dumb" ? "smart" : "dumb"; render(); } }, state.sort === "dumb" ? "Dumbest first ⇅" : "Smartest first ⇅"),
+    chip("all", "All"), ...Object.entries(DIM).map(([k, v]) => chip(k, `${v.e} ${v.n}`)));
+  const items = shown.map(h => {
+    const href = safeHref(h.link);
+    const badges = Object.entries(DIM).filter(([k]) => h[k] >= 2).map(([, v]) => v.e).join(" ");
+    const src = [h.source, ago(h.published), h.dupes ? `+${h.dupes} source${h.dupes > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
+    return el("div", { class: "hl" },
+      el("div", { class: "stripe", style: `background:${scoreColor(h.total)}` }),
+      el("div", {}, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, h.title) : el("span", {}, h.title),
+        el("div", { class: "src" }, src), badges ? el("div", { class: "badges" }, badges) : null),
+      el("div", { class: "score", style: `background:${scoreColor(h.total)}`, title: "Dumbness 0–15" }, h.total));
+  });
+  const title = state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
+  return el("div", { class: "card" }, el("h3", {}, `${title} · ${list.length}`), filters,
+    items.length ? items : el("div", { class: "empty" }, "Nothing matches that filter. A rare clear sky."),
+    list.length > 8 ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
+}
+
+// ---------------- Actual IQ report ----------------
+function openSheetEl(id, open) { $(id).classList.toggle("open", open); $(id === "report" ? "reportBg" : "sheetBg").classList.toggle("open", open); }
+async function openReport(key, name) {
+  $("reportTitle").textContent = `Actual IQ · ${name}`;
+  $("reportBody").replaceChildren(el("div", { class: "empty" }, "Loading the report…"));
+  openSheetEl("report", true);
+  try { renderReport(await api("/api/report?scope=" + encodeURIComponent(key))); }
+  catch (e) { $("reportBody").replaceChildren(el("div", { class: "empty" }, e.message)); }
+}
+const fmtDay = d => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+const dicsColor = d => d == null ? "rgba(255,255,255,.3)" : d >= 70 ? "#8fe3b0" : d >= 55 ? "#ffe27a" : d >= 40 ? "#ffad5c" : "#ff6b6b";
+
+function renderReport(R) {
+  const byIdx = new Map(R.events.map(e => [e.idx, e]));
+  const contrib = (list, sign) => list.length ? list.map(c => el("div", { class: "contrib" },
+    el("span", {}, c.title), el("em", {}, `${sign}${Math.abs(c.pull).toFixed(1)} IQ`))) : [el("div", { class: "hint" }, "None today.")];
+  const evCard = e => {
+    const meta = e.included
+      ? `Impact ${"●".repeat(e.impact)}${"○".repeat(5 - e.impact)} · ${Math.round(e.confidence * 100)}% confidence · ${Math.round((e.weight / R.events.filter(x => x.included).reduce((a, x) => a + x.weight, 0)) * 100)}% of the day`
+      : `Not counted: ${e.excludeReason}`;
+    const dims = Object.entries(DIMS5).map(([k, [name]]) => {
+      const v = e.scores[k];
+      return el("div", { class: "dimrow" }, el("span", {}, name),
+        el("div", { class: "bar" }, el("i", { style: `width:${v == null ? 0 : v}%;background:${dicsColor(v)}` })),
+        el("span", { class: "num" }, v == null ? "n/a" : Math.round(v)));
+    });
+    const links = e.sources.map(s => { const h = safeHref(s.link); return el("li", {}, h ? el("a", { href: h, target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title, s.source ? ` · ${s.source}` : ""); });
+    return el("details", { class: "ev" },
+      el("summary", {}, el("div", {}, el("div", { class: "t" }, e.title), el("div", { class: "m" }, meta)),
+        el("span", { class: "pillscore", style: `background:${dicsColor(e.score)}` }, e.score == null ? "—" : Math.round(e.score))),
+      e.summary ? el("p", {}, e.summary) : null,
+      e.actors?.length ? el("div", { class: "m" }, "Actors: " + e.actors.join(", ")) : null,
+      e.included ? dims : null,
+      e.explanation ? el("p", {}, e.explanation) : null,
+      e.uncertainties ? el("p", {}, el("b", {}, "Uncertain: "), e.uncertainties) : null,
+      links.length ? el("ul", {}, links) : null);
+  };
+  const inc = R.events.filter(e => e.included), exc = R.events.filter(e => !e.included);
+  fill($("reportBody"),
+    el("div", { class: "lead" }, el("div", { class: "iq" }, R.iq ?? "—"),
+      el("div", {}, el("b", {}, fmtDay(R.day)), el("small", {}, `DICS ${R.dics?.toFixed(1) ?? "—"} of 100 · ${R.n} events scored, ${R.excluded} set aside · ${R.confidenceLabel} confidence`))),
+    R.summary ? el("p", {}, R.summary) : null,
+    R.blendedWith != null ? el("p", {}, `Thin news day here, so ${Math.round(R.blendShare * 100)}% of this score leans on today's national reading (raw state score: ${(70 + R.rawDics / 2).toFixed(0)}).`) : null,
+    R.revisions.length > 1 ? el("p", {}, `Revised ${R.revisions.length - 1}× today. Original: ${Math.round(R.revisions[0].iq)}. Reason: ${R.revisions[R.revisions.length - 1].reason || "re-run"}.`) : null,
+    el("h4", {}, "Biggest contributors"), ...R.top.map(t => evCard(byIdx.get(t.idx))),
+    el("h4", {}, "Pulling the IQ up"), ...contrib(R.positive, "+"),
+    el("h4", {}, "Dragging it down"), ...contrib(R.negative, "−"),
+    el("h4", {}, `All scored events · ${inc.length}`), ...inc.filter(e => !R.top.some(t => t.idx === e.idx)).map(evCard),
+    exc.length ? el("h4", {}, `Set aside · ${exc.length}`) : null, ...exc.map(evCard),
+    el("h4", {}, "How this is calculated"),
+    el("p", {}, "Each news event with an identifiable decision-maker is scored 0–100 on logical coherence (25%), evidence (25%), decision quality (20%), intellectual humility (15%) and critical thinking (15%). Dimensions the reporting can't support are marked n/a and their weight is spread over the rest. Events are weighted by ln(1 + impact) × confidence; anything under 40% confidence is set aside. The weighted average is the DICS, and Actual IQ = 70 + DICS ÷ 2, so 60 → 100."),
+    el("p", {}, "This scores reasoning reflected in the news, never people's intelligence, and applies the same rubric to every party, group and institution. It's satire with a methodology, built from headlines and snippets rather than full articles."),
+    el("div", { class: "hint" }, `${R.method.model} · prompt ${R.method.promptVersion} · mapping ${R.method.mappingVersion} · ${R.method.items} headlines in`));
+}
+
+// ---------------- settings sheet ----------------
+function openSheet(open) { $("sheet").classList.toggle("open", open); $("sheetBg").classList.toggle("open", open); if (open) renderSheet(); }
+function renderSheet() {
+  $("locList").replaceChildren(...state.locations.map((L, i) => el("div", { class: "row" },
+    el("div", {}, L.label, el("small", {}, STATES[L.state] || L.state)),
+    state.locations.length > 1 ? el("button", { onclick: () => { state.locations.splice(i, 1); state.sel = 0; store.set("locations", state.locations); store.set("sel", 0); renderSheet(); render(); } }, "Remove") : null)));
+  $("feedList").replaceChildren(...(state.feeds.length ? state.feeds.map((f, i) => el("div", { class: "row" },
+    el("div", {}, f.label, el("small", {}, f.url)),
+    el("button", { onclick: () => { state.feeds.splice(i, 1); store.set("feeds", state.feeds); renderSheet(); refresh(); } }, "Remove"))) : [el("div", { class: "hint" }, "No custom feeds yet.")]));
+}
+function fillCountries() {
+  $("fState").replaceChildren(...Object.entries(STATES).map(([cc, n]) => el("option", { value: cc }, n)));
+  $("fState").value = "GA";
+}
+async function addLocation() {
+  const msg = $("locMsg"); msg.className = "msg"; msg.textContent = "";
+  if (state.locations.length >= MAX_LOCS) { msg.textContent = `Up to ${MAX_LOCS} locations.`; return; }
+  const st = $("fState").value;
+  const L = { id: Date.now(), label: $("fLabel").value.trim() || STATES[st], state: st };
+  $("addLoc").disabled = true;
+  try {
+    L.stKey = (await register({ kind: "state", state: L.state })).key;
+    state.locations.push(L); state.sel = state.locations.length - 1;
+    store.set("locations", state.locations); store.set("sel", state.sel);
+    msg.className = "msg ok"; msg.textContent = `Added ${L.label}. First reading coming up.`;
+    $("fLabel").value = "";
+    renderSheet(); refresh(); setTimeout(refresh, 20000);
+  } catch (e) { msg.textContent = e.message; }
+  $("addLoc").disabled = false;
+}
+async function addFeed() {
+  const msg = $("feedMsg"); msg.className = "msg"; msg.textContent = ""; $("feedPreview").replaceChildren();
+  if (state.feeds.length >= MAX_FEEDS) { msg.textContent = `Up to ${MAX_FEEDS} feeds.`; return; }
+  const url = $("fFeed").value.trim();
+  if (!safeHref(url)) { msg.textContent = "Enter a full http(s) URL."; return; }
+  $("addFeed").disabled = true; msg.textContent = "Checking feed…";
+  try {
+    const r = await register({ kind: "feed", url, label: $("fFeedName").value.trim() });
+    if (state.feeds.some(f => f.key === r.key)) { msg.textContent = "You already have that feed."; }
+    else {
+      state.feeds.push({ key: r.key, url, label: r.label || new URL(url).hostname });
+      store.set("feeds", state.feeds);
+      msg.className = "msg ok"; msg.textContent = `Added ${r.label}.` + (r.preview ? " Latest headlines:" : "");
+      if (r.preview) $("feedPreview").replaceChildren(...r.preview.map(t => el("li", {}, t)));
+      $("fFeed").value = ""; $("fFeedName").value = "";
+      renderSheet(); refresh(); setTimeout(refresh, 20000);
+    }
+  } catch (e) { msg.textContent = e.message; }
+  $("addFeed").disabled = false;
+}
+
+// ---------------- demo backend (used when no Worker is reachable) ----------------
+const Demo = (() => {
+  const POOL = [
+    ["Central bank holds rates steady, signals patience on cuts", 0,0,0,0,0, "Reuters"],
+    ["Ceasefire talks resume as aid convoys reach border crossing", 0,0,0,0,0, "AP"],
+    ["Scientists map 3D structure of protein linked to antibiotic resistance", 0,0,0,0,0, "Nature"],
+    ["City council approves budget for road repairs and new bus routes", 0,0,0,1,0, "Local Ledger"],
+    ["Storm system expected to bring heavy rain to Southeast this weekend", 0,0,0,0,0, "Weather Desk"],
+    ["Man arrested after riding lawn mower through bank drive-thru", 0,3,0,1,0, "WSB"],
+    ["You won't believe what this star wore to the grocery store", 3,0,0,3,0, "Celeb Daily"],
+    ["Lawmaker SLAMS opponent in fiery exchange that has internet furious", 2,0,3,1,0, "Politico-ish"],
+    ["Fans react as influencer reveals she hasn't blinked in 3 days", 2,2,0,3,1, "ViralHub"],
+    ["Officials announce delay of plan to reduce delays", 0,1,0,1,3, "Transit Times"],
+    ["Raccoon steals entire tray of cookies from bakery, owner 'not even mad'", 0,3,0,2,0, "WXIA"],
+    ["Experts say thing could happen, or might not, according to sources", 1,0,0,2,3, "Newsish"],
+    ["This one weird trick will change how you microwave forever", 3,1,0,3,0, "LifeHax"],
+    ["Pundit DESTROYS rival in 30 seconds — watch the meltdown", 3,0,3,2,0, "ClipNation"],
+    ["Regional hospital opens new pediatric wing after three-year build", 0,0,0,0,0, "Herald"],
+    ["Florida man tries to pay for tacos with live alligator", 0,3,0,2,0, "Sun Sentinel"],
+    ["Election officials certify county results after routine audit", 0,0,0,0,0, "AJC"],
+    ["Is your toaster spying on you? Here's why experts are worried", 3,2,1,1,1, "TechPanic"],
+    ["New study finds moderate exercise linked to better sleep", 0,0,0,0,0, "Health News"],
+    ["Internet erupts over celebrity's controversial sandwich order", 2,1,2,3,0, "PopWire"],
+    ["Goat elected honorary mayor for third consecutive term", 0,3,0,2,0, "Small Town Gazette"],
+    ["Shipping costs fall as port congestion eases", 0,0,0,0,0, "FT"],
+    ["Man claims he is 'pretty sure' the moon follows his car", 1,3,0,2,1, "Odd News"],
+    ["Senator's dog weighs in on infrastructure bill, staff confirm", 1,3,0,2,1, "The Hill-ish"],
+  ];
+  let seed = 1;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const hashStr = s => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  function scope(key, label, kind, bias) {
+    const rep = kind === "mine" ? null : report(key);
+    seed = hashStr(key) % 2147483646 + 1;
+    const t = Math.floor(Date.now() / 1000);
+    const picks = POOL.map(p => ({ p, w: rand() + bias * (p[1] + p[2] + p[3] + p[4] + p[5]) / 15 })).sort((a, b) => b.w - a.w).slice(0, 18);
+    const headlines = picks.map(({ p }, i) => {
+      const [title, c, a, o, tt, x, source] = p;
+      return { title, link: "https://news.google.com/search?q=" + encodeURIComponent(title), source, published: t - Math.floor(rand() * 20000), dupes: rand() > .8 ? 1 + Math.floor(rand() * 3) : 0, c, a, o, t: tt, x, total: c + a + o + tt + x };
+    });
+    const mean = headlines.reduce((s, h) => s + h.total, 0) / headlines.length;
+    let feels = Math.max(55, Math.min(145, Math.round(100 - 15 * (mean - 3) / 1.2)));
+    const history = Array.from({ length: 24 }, (_, i) => ({ ts: t - (23 - i) * 3600, feels: Math.round(feels + 10 * Math.sin(i / 3 + bias * 5) + (rand() - .5) * 6) }));
+    history[23].feels = feels;
+    const n = headlines.length, avg = k => headlines.reduce((s, h) => s + h[k], 0) / n;
+    const actualIQ = rep ? rep.iq : null;
+    if (actualIQ) {
+      const shift = actualIQ - 100;
+      history.forEach(h => h.feels += shift);
+      feels += shift;
+    }
+    return {
+      key, kind, label, updated: t - 600, raw: +mean.toFixed(2), feels,
+      feels24: Math.round(history.reduce((s, h) => s + h.feels, 0) / 24), trend: feels - history[20].feels,
+      baseline: { from: key, calibrating: false, progress: 1 }, history,
+      actual: actualIQ ? { day: rep.day, iq: actualIQ, dics: rep.dics, n: rep.n, excluded: rep.excluded, confidence: rep.confidence, confidenceLabel: rep.confidenceLabel, blended: false, summary: "", revision: 1, top: [] } : null,
+      outlook: [1, 2, 3, 4, 5].map(d => ({ dow: (new Date().getDay() + d) % 7, feels: Math.round(feels + (rand() - .5) * 24) })),
+      dims: { c: avg("c"), a: avg("a"), o: avg("o"), t: avg("t"), x: avg("x") },
+      hotTakes: Math.round(100 * headlines.filter(h => h.o >= 2 || h.c >= 2).length / n), headlines,
+    };
+  }
+  const EVENTS = [
+    ["Legislature passes budget after independent cost review", "State legislature", 78, 74, 76, 62, 72, .8, 4, "Lawmakers cited a nonpartisan fiscal analysis and amended the bill after it flagged a shortfall.", ""],
+    ["Agency corrects jobs report after data error", "Labor statistics agency", 80, 85, 75, 88, 74, .85, 3, "The agency identified its own error, published the correction and explained the methodology change.", ""],
+    ["Official claims crime 'doubled' without citing data", "City official", 35, 22, 40, 30, 32, .7, 2, "The claim contradicts published police statistics and no source was offered when reporters asked.", "Full remarks not available."],
+    ["Council delays vote, citing missing traffic study", "City council", 70, 68, 72, null, 66, .65, 2, "Delaying until the study is done is a defensible process choice; humility not observable from coverage.", "Study timeline unclear."],
+    ["Lawmakers trade accusations over shutdown deadline", "Congressional leaders", 42, 45, 38, 25, 40, .75, 5, "Statements from several sides contradicted earlier positions and leaned on claims without figures.", "Negotiations ongoing."],
+    ["Court rejects lawsuit over procedural defect", "State court", 82, 80, 78, null, 76, .7, 3, "The ruling followed from the filing deadline; reasoning was laid out in the opinion summary.", ""],
+    ["Company recalls heaters after early safety reports", "Manufacturer", 74, 72, 80, 70, 68, .6, 2, "Acting on early reports before injuries is sound risk management.", "Number of units unclear."],
+  ];
+  function report(key) {
+    seed = hashStr("r" + key) % 2147483646 + 1;
+    const evs = EVENTS.map(([title, actor, L, F, D, H, C, conf, impact0, explanation, unc], idx) => {
+      let impact = impact0;
+      const scores = { L, F, D, H, C };
+      let s = 0, w = 0; for (const [k, [, wt]] of Object.entries(DIMS5)) if (scores[k] != null) { s += scores[k] * wt; w += wt; }
+      const confidence = Math.max(.45, Math.min(.9, conf + (rand() - .5) * .3));
+      if (key.startsWith("st:") && idx === 1) impact = 1; if (key === "world" && idx === 4) impact = 2;
+      return { idx, title, summary: "", actors: [actor], sources: [{ title, source: "Sample Outlet", link: "https://news.google.com/search?q=" + encodeURIComponent(title) }],
+        scores, score: s / w, confidence, impact, weight: Math.log(1 + impact) * confidence, included: true, excludeReason: null, explanation, uncertainties: unc };
+    });
+    evs.push({ idx: 7, title: "Storm causes power outages across region", summary: "", actors: [], sources: [], scores: {}, score: null, confidence: .9, impact: 3, weight: 0, included: false, excludeReason: "No decision-maker; weather event", explanation: "", uncertainties: "" });
+    const inc = evs.filter(e => e.included), W = inc.reduce((a, e) => a + e.weight, 0);
+    const dics = inc.reduce((a, e) => a + e.score * e.weight, 0) / W;
+    const withC = inc.map(e => ({ idx: e.idx, title: e.title, score: Math.round(e.score), share: e.weight / W, pull: (e.weight / W) * (e.score - 60) * .5 }));
+    return { scope: key, day: new Date().toISOString().slice(0, 10), revision: 1, revisions: [{ revision: 1 }], iq: Math.round(70 + dics / 2), dics, rawDics: dics,
+      n: inc.length, excluded: 1, confidence: .7, confidenceLabel: "Medium", blendedWith: null, blendShare: 0,
+      summary: "A mostly workmanlike day: institutions that showed their work scored well, while a few loud claims without evidence dragged the average down. (Sample data.)",
+      top: [...withC].sort((a, b) => b.share - a.share).slice(0, 3), positive: withC.filter(c => c.pull > 0).sort((a, b) => b.pull - a.pull),
+      negative: withC.filter(c => c.pull < 0).sort((a, b) => a.pull - b.pull), events: evs,
+      method: { model: "demo", promptVersion: "dici-1.0", mappingVersion: "m1", items: 48 } };
+  }
+  async function handle(path, opts) {
+    await new Promise(r => setTimeout(r, 150));
+    if (path === "/api/scopes") {
+      const b = JSON.parse(opts.body);
+      if (b.kind === "state") return { key: `st:${b.state}`, label: STATES[b.state] };
+      if (b.kind === "feed") return { key: "feed:" + hashStr(b.url).toString(16).padStart(16, "0").slice(0, 16), label: b.label || new URL(b.url).hostname, preview: ["(Demo) Headlines from this feed would appear here", "(Demo) The live version fetches and validates the feed"] };
+    }
+    if (path.startsWith("/api/report")) return report(new URLSearchParams(path.split("?")[1]).get("scope"));
+    if (path.startsWith("/api/forecast")) {
+      const q = new URLSearchParams(path.split("?")[1]);
+      const keys = ["world", ...(q.get("scopes") || "").split(",").filter(Boolean)];
+      const scopes = {};
+      for (const k of keys) scopes[k] = scope(k, k, k.split(":")[0], k === "world" ? 0.15 : k === "us" ? 0.35 : 0.6);
+      const feeds = (q.get("mine") || "").split(",").filter(Boolean);
+      const mine = feeds.length ? { ...scope("mine:" + feeds.join(), "My Feeds", "mine", 0.4), history: [], outlook: [], feels24: null } : { empty: true };
+      return { now: Date.now() / 1000, scorer: "demo", scopes, mine };
+    }
+    throw new Error("Not available in demo");
+  }
+  return { handle };
+})();
+
+// ---------------- boot ----------------
+$("tiers").addEventListener("click", e => { const t = e.target.closest("button")?.dataset.t; if (t) { state.tier = t; store.set("tier", t); state.filter = "all"; state.showAll = false; render(); } });
+$("openSettings").onclick = () => openSheet(true);
+$("closeSettings").onclick = () => openSheet(false);
+$("sheetBg").onclick = () => openSheet(false);
+$("addLoc").onclick = addLocation;
+$("addFeed").onclick = addFeed;
+$("fWorker").value = store.get("workerUrl", "");
+$("testWorker").onclick = async () => {
+  const m = $("workerMsg"); m.className = "msg"; m.textContent = "Testing…";
+  const r = await testWorker($("fWorker").value.trim());
+  if (r.ok) { m.className = "msg ok"; m.textContent = `Connected. Feels-like scorer: ${r.info.scorer}; Actual IQ: ${r.info.actual}. Saving will also check that this site is in the Worker's ALLOWED_ORIGINS.`; }
+  else m.textContent = r.error;
+};
+$("saveWorker").onclick = async () => {
+  const m = $("workerMsg"), v = $("fWorker").value.trim().replace(/\/+$/, "");
+  m.className = "msg"; m.textContent = "Checking…";
+  if (v) {
+    const t = await testWorker(v);
+    if (!t.ok) { m.textContent = t.error; return; }
+    try {
+      const r = await fetch(v + "/api/forecast?scopes=us");
+      if (r.status === 403) { m.textContent = `The Worker is up, but ${location.origin} isn't in its ALLOWED_ORIGINS.`; return; }
+    } catch { m.textContent = `The Worker is up, but it blocked this site. Add ${location.origin} to ALLOWED_ORIGINS.`; return; }
+  }
+  // Scope keys are per Worker; forget them so they're registered with the new one.
+  store.set("workerUrl", v);
+  state.locations.forEach(L => { L.stKey = null; }); state.feeds = [];
+  store.set("locations", state.locations); store.set("feeds", state.feeds);
+  m.className = "msg ok"; m.textContent = v ? "Saved. Custom feeds were cleared; add them again on this Worker." : "Cleared. Showing sample data until a Worker is set.";
+  await detect(); await refresh(); renderSheet();
+};
+fillCountries();
+$("closeReport").onclick = () => openSheetEl("report", false);
+$("reportBg").onclick = () => openSheetEl("report", false);
+
+(async () => {
+  await detect();
+  if (Array.isArray(state.locations)) state.locations = state.locations.filter(L => L && STATES[L.state]);
+  if (!Array.isArray(state.locations) || !state.locations.length) {
+    state.locations = [{ id: 1, label: "Atlanta, GA", state: "GA" }];
+  }
+  await refresh();
+  setInterval(refresh, 15 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+})();
