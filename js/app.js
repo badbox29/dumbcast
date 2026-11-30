@@ -259,7 +259,7 @@ function headlinesCard(r) {
   const shown = state.showAll ? list : list.slice(0, 8);
   const chip = (k, label) => el("button", { class: "pill" + (state.filter === k ? " on" : ""), onclick: () => { state.filter = k; state.showAll = false; render(); } }, label);
   const filters = el("div", { class: "filters" },
-    el("button", { class: "pill on", onclick: () => { state.sort = state.sort === "dumb" ? "smart" : "dumb"; render(); } }, state.sort === "dumb" ? "Dumbest first ⇅" : "Smartest first ⇅"),
+    el("button", { class: "pill sort", title: "Change sort order", onclick: () => { state.sort = state.sort === "dumb" ? "smart" : "dumb"; render(); } }, state.sort === "dumb" ? "Dumbest first ⇅" : "Smartest first ⇅"),
     chip("all", "All"), ...Object.entries(DIM).map(([k, v]) => chip(k, `${v.e} ${v.n}`)));
   const items = shown.map(h => {
     const href = safeHref(h.link);
