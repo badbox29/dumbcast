@@ -1,0 +1,226 @@
+# DumbCast — the news IQ forecast
+
+> Actual IQ: 96. Feels like: 78. ⛈️ Stupidity Watch in effect.
+
+A weather app for the news, covering the US for now: **World**, **National**, your **state**, and
+**My Feeds** (your own RSS links). It reports two numbers:
+
+- **Actual IQ** is computed once a day. Claude clusters the last 24 hours of news into events and
+  scores the reasoning and decision-making in each one. The result is rolled up into a 70–120 index
+  centered on 100. Tap it for the full report: biggest contributors, what pulled the score up or
+  down, every event with its scores and sources, and what was set aside and why. See
+  [METHODOLOGY.md](METHODOLOGY.md).
+- **Feels like** is computed every hour. It measures how dumb the headlines *sound* compared with
+  that area's normal, starting from Actual IQ: `Feels like = Actual IQ − 15 × z`.
+
+No build tools, no npm, no framework. Static files on GitHub Pages and a Cloudflare Worker, set up
+the same way as [Rounds](https://github.com/badbox29/rounds).
+
+---
+
+## Features
+
+- **Saved locations**, each tied to a US state. Switch between World, National, State and My Feeds.
+- **Weather-style readout:** Feels like, Actual IQ, condition and advisory, chance of hot takes,
+  wind (the dominant kind of dumb), BS index, Florida Man index, a 24-hour chart, a 5-day outlook,
+  and comparisons across tiers.
+- **Headline aggregator:** the headlines behind each reading, color-coded, linked, and filterable by
+  clickbait, absurdity, outrage, trivia or incoherence. Sort dumbest-first or smartest-first.
+- **Actual IQ report** for World, US and each state, with the full method shown.
+- **Custom RSS/Atom feeds**, scored into a personal "My Feeds" reading. They never affect the
+  official numbers.
+- **Demo mode** with sample data whenever no Worker is connected.
+
+---
+
+## File structure
+
+```
+dumbcast/
+├── index.html          # App shell, settings sheet, report sheet
+├── css/styles.css      # All styles
+├── js/app.js           # UI, Worker client, demo data
+├── worker/worker.js    # Cloudflare Worker (deploy separately)
+├── METHODOLOGY.md      # How Actual IQ is scored
+└── README.md
+```
+
+---
+
+## Setup
+
+### 1. Create the Worker
+
+1. In [dash.cloudflare.com](https://dash.cloudflare.com) open **Workers & Pages → Create → Create
+   Worker**. Name it (e.g. `dumbcast`) and **Deploy**.
+2. **Edit code**, paste the contents of `worker/worker.js`, and **Deploy** again. Note the URL,
+   e.g. `https://dumbcast.your-subdomain.workers.dev`.
+
+### 2. Create the D1 database
+
+1. **Storage & Databases → D1 → Create**, named e.g. `dumbcast`. Leave it empty: the Worker
+   creates its own tables on the first request.
+2. Worker → **Settings → Bindings → Add → D1 database**. Variable name **exactly** `DB`, pick the
+   database, **Deploy**.
+
+### 3. Add Workers AI (recommended)
+
+Worker → **Settings → Bindings → Add → Workers AI**, variable name **exactly** `AI`. This gives free
+headline scoring for Feels like (Llama 3.1 8B, within the free daily allowance). Without it, a
+simple keyword scorer is used.
+
+### 4. Set variables and secrets
+
+Worker → **Settings → Variables and Secrets**:
+
+| Variable | Type | Value |
+|---|---|---|
+| `ALLOWED_ORIGINS` | Text | `https://badbox29.github.io` |
+| `ANTHROPIC_API_KEY` | Secret | A Claude API key from the Console org linked to your Max plan. Enables Actual IQ. |
+| `ADMIN_TOKEN` | Secret | Any long random string. Protects `/api/admin/*`. |
+
+`ALLOWED_ORIGINS` is the origin only, no path. Add `http://localhost:8080` (comma-separated) to
+test locally.
+
+In the [Claude Console](https://console.anthropic.com), **set a monthly spend limit** on that org.
+
+Optional overrides (Text). The defaults are fine:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SCORER` | `workers-ai` (or `heuristic` without the AI binding) | Feels-like headline scorer: `workers-ai`, `claude` (Haiku, ~$8/mo with all states) or `heuristic` |
+| `ACTUAL_MODE` | `batch` | `batch` (50% off, results within the hour), `sync` (instant, full price) or `off` |
+| `ACTUAL_MODEL` | `claude-haiku-5-5` | Switch to `claude-sonnet-5-5` if the weekly audit says Haiku is off |
+| `AUDIT_MODEL` | `claude-sonnet-5-5` | Model for the weekly audit |
+| `ADD_RATE_LIMIT` | `20` | New states or feeds per IP per hour |
+| `MAX_SCOPES` | `200` | Total areas and feeds the Worker will track |
+| `FETCH_BUDGET` | `40` | Feed fetches per hourly run. Raise it on Workers Paid. |
+
+### 5. Add the Cron Trigger
+
+Worker → **Settings → Triggers → Cron Triggers → Add**, schedule **`7 * * * *`** (hourly, at minute
+7). That one trigger drives everything:
+
+- **Every hour:** fetch and score new headlines, and collect any finished Actual IQ batch.
+- **From 5 AM Eastern:** submit the day's Actual IQ batch. States someone adds later in the day are
+  picked up on the next hour.
+- **Sundays:** headline-scorer calibration, plus a Sonnet re-score of three recent days to audit
+  Haiku.
+
+### 6. Publish the frontend
+
+1. Push these files to a `dumbcast` repo. The `worker/` folder can stay; it isn't served as part of
+   the app.
+2. **Settings → Pages**: deploy from the `main` branch, root folder. The app will be at
+   `https://badbox29.github.io/dumbcast/`.
+3. Open the app, **⚙︎ → Worker**, paste your Worker URL, **Test**, then **Save**.
+
+**No Worker URL is built into the code.** Each browser stores its own, so the same GitHub Pages
+site can point at any DumbCast Worker. The URL lives in that browser's `localStorage` and is never
+sent anywhere except the Worker itself. Until it's set, the app shows sample data. **Save** checks
+both that the URL is a DumbCast Worker and that this site is in its `ALLOWED_ORIGINS`.
+
+If someone else runs DumbCast from your Pages site against their own Worker, they add
+`https://badbox29.github.io` to *their* Worker's `ALLOWED_ORIGINS`.
+
+> **Shared origin:** apps under `badbox29.github.io` share one `localStorage`. DumbCast prefixes
+> every key with `dumbcast:`, so it won't collide with Rounds or Refectory.
+
+### 7. First data
+
+Feels like starts as soon as someone opens the app. The first headline run happens when a state is
+added, and then hourly after that. Actual IQ needs about a day of stored headlines, then arrives
+after the next 5 AM Eastern run. To kick things off by hand:
+
+```bash
+W=https://dumbcast.your-subdomain.workers.dev; T=your-admin-token
+curl -X POST $W/api/admin/run -H "Authorization: Bearer $T"          # fetch + score headlines now
+curl -X POST $W/api/admin/actual -H "Authorization: Bearer $T" \
+     -H 'content-type: application/json' -d '{}'                     # submit today's Actual IQ batch
+curl -X POST $W/api/admin/actual -H "Authorization: Bearer $T" \
+     -H 'content-type: application/json' -d '{"action":"poll"}'      # collect it (or let the cron do it)
+```
+
+For an instant number while testing, set `ACTUAL_MODE` to `sync`. It runs at full price, which is
+still pennies.
+
+---
+
+## Cost
+
+| Piece | Model | Estimate |
+|---|---|---|
+| Actual IQ | Haiku 5.5 via Batch API | about $0.003 per area per day. Roughly $1/mo for a handful of states, about $5/mo for all 50. |
+| Weekly audit | Sonnet 5.5 | under $1/mo |
+| Feels like | Workers AI | free tier |
+
+Actual IQ only runs for World, US, and states someone has opened in the last 14 days. Check real
+spending with `curl $W/api/admin/usage -H "Authorization: Bearer $T"`. If the weekly audit
+(`curl $W/api/admin/calibration -H "Authorization: Bearer $T"`) keeps showing Haiku more than ~5
+DICS points from Sonnet, set `ACTUAL_MODEL` to `claude-sonnet-5-5`. That costs
+roughly $0.06 per area per day.
+
+---
+
+## Security model
+
+- **CORS is locked to `ALLOWED_ORIGINS`.** Every API route except the health check returns `403`
+  unless the request comes from a listed origin. Browsers on other sites can't use it. A script can
+  forge an Origin header, so the next three items are the real limits.
+- **Per-IP rate limit:** `ADD_RATE_LIMIT` brand-new states or feeds per hour. Re-opening an existing
+  state is free and isn't counted.
+- **Global caps:** `MAX_SCOPES` and `FETCH_BUDGET`. States are a fixed list of 51, so nobody can
+  invent new places to bill you for.
+- **Admin routes** (`/api/admin/*`) need `Authorization: Bearer ADMIN_TOKEN` and are meant for
+  curl, so they don't check Origin.
+- **Custom feed URLs are SSRF-checked:** only http(s) on standard ports. IP literals and private
+  TLDs are rejected, and every redirect hop is re-checked. Fetches time out after 6 s and responses
+  are capped at 2 MB.
+- **Feed text is untrusted.** Links must be http(s), text is rendered as text and never HTML, and
+  headlines go to the model inside a delimited data block. The model's JSON is checked against a
+  strict schema before anything is stored.
+- **No accounts and no personal data server-side.** Saved places, feeds and the Worker URL live in
+  the browser. If cross-device sync becomes worth having, Rounds' `auth.js` and its Worker routes
+  drop in: guest by default, with token or Google as an upgrade.
+
+---
+
+## Worker routes
+
+| Method | Route | Description |
+|---|---|---|
+| `GET` | `/`, `/ping`, `/api/health` | Health check (open CORS, no auth) |
+| `GET` | `/api/forecast?scopes=us,st:GA&mine=feed:…` | Feels like + Actual IQ summary + headlines per area |
+| `POST` | `/api/scopes` | Register a state (`{"kind":"state","state":"GA"}`) or feed (`{"kind":"feed","url":"…"}`) |
+| `GET` | `/api/report?scope=st:GA[&day=YYYY-MM-DD]` | Full Actual IQ report |
+| `GET` | `/api/calibration` | Headline-scorer drift + Haiku-vs-Sonnet audits |
+| `POST` | `/api/admin/run` | Fetch + score headlines now (admin) |
+| `POST` | `/api/admin/actual` | `{}` start today's Actual IQ, `{"action":"poll"}`, `{"action":"audit"}`, or `{"force":true,"scopes":["us"],"reason":"…"}` to re-run (admin) |
+| `GET` | `/api/admin/usage` | Tokens and estimated cost, last 30 days (admin) |
+| `GET` | `/api/admin/calibration` | Same as `/api/calibration`, for curl (admin) |
+| — | Cron `7 * * * *` | Hourly pipeline + daily Actual IQ + weekly audit |
+
+## Data
+
+D1 tables, all created automatically:
+
+| Table | What it holds | Kept |
+|---|---|---|
+| `scopes` | World, `us`, `st:XX` states and `feed:…` custom feeds, with their feed URLs | Dormant after 14 days unrequested |
+| `headlines` | Title, link, outlet, snippet, first/last seen | 7 days |
+| `score_cache` | Feels-like scores per normalized headline | 30 days |
+| `readings` | Hourly mean headline dumbness per area | 90 days |
+| `actual_runs` | Each daily scoring run: exact input, prompt, model, tokens, cost | Kept |
+| `actual_events` | Every event: clusters, five dimension scores, confidence, impact, weight, inclusion and reason | Kept |
+| `actual_days` | The published numbers. Re-runs add a revision; originals are never overwritten. | Kept |
+| `actual_audits`, `calibration` | Weekly quality checks | Kept |
+| `rate_limits` | Per-IP write timestamps | 1 day |
+
+## Notes
+
+- With many active states, feed fetches exceed the Workers **Free** plan's per-run subrequest
+  limit, so states refresh every 2–3 hours instead of hourly. On Workers Paid, raise `FETCH_BUDGET`.
+- Actual IQ uses headlines and snippets, not full articles. That's a deliberate tradeoff (paywalls,
+  publisher terms, cost), and it shows up as lower confidence. The report says so.
+- Bump the `?v=` on the CSS and JS links in `index.html` when you change those files, so browsers
+  pick up the new versions.
