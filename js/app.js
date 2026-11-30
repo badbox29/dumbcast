@@ -146,7 +146,12 @@ function render() {
   const main = $("main");
   const placeName = { world: "Planet Earth", national: "United States", state: STATES[c.L.state] || c.L.state, mine: "My Feeds" }[state.tier];
   if (state.tier === "mine" && (!r || r.empty)) return main.replaceChildren(hero0(placeName, "Add your own RSS feeds in ⚙︎ to get a personal news-diet forecast."));
-  if (!r || r.pending) return main.replaceChildren(hero0(placeName, "Taking the first reading… this usually takes under a minute. Pull to refresh or check back shortly."));
+  if (!r || r.pending) {
+    schedulePendingRefresh();
+    return main.replaceChildren(hero0(placeName, r?.lastError
+      ? `The first reading failed: ${r.lastError}. The Worker retries every hour; this page will update on its own.`
+      : "Taking the first reading… this usually takes under a minute. This page will update on its own."));
+  }
   if (r.missing) return main.replaceChildren(hero0(placeName, "Re-registering this place…"));
 
   sky(r.feels);
@@ -174,7 +179,15 @@ function render() {
   );
 
   fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c), headlinesCard(r));
-  $("foot").textContent = `Updated ${ago(r.updated)} · scored by ${state.data.scorer}${r.lastError ? " · some feeds failed" : ""}`;
+  $("foot").textContent = `Updated ${ago(r.updated)} · scored by ${state.data.scorer}${r.lastError ? " · last run had problems: " + r.lastError : ""}`;
+}
+
+// While any area is still waiting for its first reading, check back every 20 s (up to ~5 min).
+let pendingTimer = null, pendingTries = 0;
+function schedulePendingRefresh() {
+  if (pendingTimer || pendingTries >= 15) return;
+  pendingTries++;
+  pendingTimer = setTimeout(() => { pendingTimer = null; refresh(); }, 20000);
 }
 
 function actualButton(r) {
