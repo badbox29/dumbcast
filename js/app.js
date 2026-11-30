@@ -165,17 +165,20 @@ function render() {
     actualButton(r),
     el("div", { class: "meta" }, `${r.feels24 != null ? "24h avg feels like " + r.feels24 + " · " : ""}${trend}`),
     r.baseline?.calibrating ? el("span", { class: "chip" }, calibrationLabel(r)) : null,
+    el("div", {}, el("button", { class: "linkbtn", onclick: () => openGuide() }, "How to read this")),
   );
 
   const adv = el("div", { class: "card advisory", style: `border-left-color:${scoreColor(Math.round((100 - r.feels) / 3 + 5))}` },
-    el("b", {}, r.feels < 85 ? `⚠️ ${cond} in effect` : `${icon} ${cond}`), el("span", {}, advice));
+    el("b", {}, r.feels < 85 ? `⚠️ ${cond} in effect` : `${icon} ${cond}`,
+      el("button", { class: "qi", "aria-label": "What is this?", onclick: () => openGuide("conditions") }, "ⓘ")), el("span", {}, advice));
 
   const dom = Object.entries(r.dims || {}).sort((a, b) => b[1] - a[1])[0] || ["c", 0];
+  const ex = tileExplain(r, dom);
   const tiles = el("div", { class: "tiles" },
-    tile("Chance of hot takes", r.hotTakes + "%", "Headlines with strong outrage or bait"),
-    tile("Wind", Math.round(dom[1] * 15) + " mph", DIM[dom[0]].wind),
-    tile("BS index", (r.dims.c * 10 / 3).toFixed(1), "Clickbait level, 0–10"),
-    tile("Florida Man index", (r.dims.a * 10 / 3).toFixed(1), "Absurdity of events, 0–10"),
+    tile("hot", "Chance of hot takes", r.hotTakes + "%", "Headlines with strong outrage or bait", ex.hot),
+    tile("wind", "Wind", Math.round(dom[1] * 15) + " mph", DIM[dom[0]].wind, ex.wind),
+    tile("bs", "BS index", (r.dims.c * 10 / 3).toFixed(1), "Clickbait level, 0–10", ex.bs),
+    tile("fm", "Florida Man index", (r.dims.a * 10 / 3).toFixed(1), "Absurdity of events, 0–10", ex.fm),
   );
 
   fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c), headlinesCard(r));
@@ -212,7 +215,33 @@ function hero0(place, text) {
   sky(100);
   return el("div", {}, el("section", { class: "hero" }, el("div", { class: "place" }, place), el("div", { class: "big" }, "—")), el("div", { class: "card empty" }, text));
 }
-function tile(h, v, d) { return el("div", { class: "card" }, el("h3", {}, h), el("div", { class: "tile-v" }, v), el("div", { class: "tile-d" }, d)); }
+// Tap (or click) a tile to flip it between its short label and a plain-English reading of the number.
+// Desktop also gets the same text as a hover tooltip.
+const tileFlip = new Set();
+function tile(id, h, v, d, explain) {
+  const on = tileFlip.has(id);
+  const node = el("div", { class: "card tile" + (on ? " explain" : ""), role: "button", tabindex: "0", title: explain,
+      "aria-label": `${h}: ${v}. ${explain}` },
+    el("h3", {}, h, el("span", { class: "tap" }, on ? "tap to close" : "tap for meaning")),
+    el("div", { class: "tile-v" }, on ? v : v), el("div", { class: "tile-d" }, on ? explain : d));
+  const toggle = () => { on ? tileFlip.delete(id) : tileFlip.add(id); node.replaceWith(tile(id, h, v, d, explain)); };
+  node.addEventListener("click", toggle);
+  node.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  return node;
+}
+const h3q = (text, section) => el("h3", {}, el("span", {}, text), el("button", { class: "qi", "aria-label": "What is this?", title: "What is this?", onclick: e => { e.stopPropagation(); openGuide(section); } }, "ⓘ"));
+
+function tileExplain(r, dom) {
+  const n = r.headlines?.length || 0, pct = r.hotTakes;
+  const level = v => v < 1 ? "barely any" : v < 2.5 ? "a little" : v < 5 ? "a moderate amount of" : v < 7.5 ? "a lot of" : "wall-to-wall";
+  const bs = r.dims.c * 10 / 3, fm = r.dims.a * 10 / 3, mph = Math.round(dom[1] * 15);
+  return {
+    hot: `${pct}% of the ${n} current headlines scored 2+ (out of 3) on outrage or clickbait. ${pct === 0 ? "None are strongly baity or rage-y right now." : pct < 20 ? "A few spicy ones in an otherwise calm mix." : pct < 50 ? "A noticeable share is written to provoke." : "Most of the feed is written to provoke."}`,
+    wind: `The strongest kind of dumb right now is ${DIM[dom[0]].n.toLowerCase()} ("${DIM[dom[0]].wind}"). Speed = its average score × 15, so 45 mph would be maxed out. ${mph < 5 ? "This is a faint breeze." : mph < 15 ? "A steady breeze." : mph < 30 ? "Gusty." : "Gale force."}`,
+    bs: `Average clickbait across the current headlines, on a 0–10 scale. ${bs.toFixed(1)} means ${level(bs)} teasing, hype and "you won't believe" phrasing.`,
+    fm: `Average absurdity of the events themselves (not the writing), on a 0–10 scale. ${fm.toFixed(1)} means ${level(fm)} bizarre goings-on.`,
+  };
+}
 
 function sparkCard(r) {
   const pts = r.history || [];
@@ -229,7 +258,7 @@ function sparkCard(r) {
   Object.entries({ d, fill: "none", stroke: "#fff", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }).forEach(([k, v]) => path.setAttribute(k, v));
   svg.append(base, path);
   const fmt = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric" });
-  return el("div", { class: "card" }, el("h3", {}, "Last 24 hours · dashed line = 100"), svg,
+  return el("div", { class: "card" }, h3q("Last 24 hours · dashed line = 100", "chart"), svg,
     el("div", { class: "spark-axis" }, el("span", {}, fmt(pts[0].ts)), el("span", {}, `low ${Math.min(...pts.map(p => p.feels))} · high ${Math.max(...pts.map(p => p.feels))}`), el("span", {}, "now")));
 }
 
@@ -245,7 +274,7 @@ function outlookCard(r) {
       el("span", { class: "num" }, f == null ? "—" : f));
   });
   const hasAny = o.some(d => d.feels != null);
-  return el("div", { class: "card" }, el("h3", {}, "5-day outlook"), ...rows,
+  return el("div", { class: "card" }, h3q("5-day outlook", "outlook"), ...rows,
     hasAny ? null : el("div", { class: "tile-d", style: "margin-top:6px" }, "Needs about a week of history. Check back soon."));
 }
 
@@ -258,7 +287,7 @@ function compareCard(c) {
     const rel = r === mine ? "you are here" : diff === 0 ? "same" : `${Math.abs(diff)} pt${Math.abs(diff) === 1 ? "" : "s"} ${diff > 0 ? "smarter" : "dumber"}`;
     return el("div", { class: "cmp" }, el("span", {}, `${condition(r.feels)[0]} ${n}`), el("span", {}, el("b", {}, r.feels), " ", el("em", {}, rel)));
   });
-  return el("div", { class: "card" }, el("h3", {}, "Compared to here"), ...rows);
+  return el("div", { class: "card" }, h3q("Compared to here", "compare"), ...rows);
 }
 
 function headlinesCard(r) {
@@ -281,13 +310,13 @@ function headlinesCard(r) {
       el("div", { class: "score", style: `background:${scoreColor(h.total)}`, title: "Dumbness 0–15" }, h.total));
   });
   const title = state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
-  return el("div", { class: "card" }, el("h3", {}, `${title} · ${list.length}`), filters,
+  return el("div", { class: "card" }, h3q(`${title} · ${list.length}`, "headlines"), filters,
     items.length ? items : el("div", { class: "empty" }, "Nothing matches that filter. A rare clear sky."),
     list.length > 8 ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
 }
 
 // ---------------- Actual IQ report ----------------
-function openSheetEl(id, open) { $(id).classList.toggle("open", open); $(id === "report" ? "reportBg" : "sheetBg").classList.toggle("open", open); }
+function openSheetEl(id, open) { $(id).classList.toggle("open", open); $({ report: "reportBg", guide: "guideBg" }[id] || "sheetBg").classList.toggle("open", open); }
 async function openReport(key, name) {
   $("reportTitle").textContent = `Actual IQ · ${name}`;
   $("reportBody").replaceChildren(el("div", { class: "empty" }, "Loading the report…"));
@@ -406,6 +435,39 @@ function renderTrend(key, T) {
     el("p", {}, summary), detail,
     T.changes?.length ? el("div", { class: "hint" }, "Measuring changes: " + T.changes.map(c => `${fmt(c.day)} (${c.what})`).join("; ") + ". Scores either side of a ⚙ aren't strictly comparable.") : null,
     el("div", { class: "hint drift" }, driftNote(T.drift)));
+}
+
+// ---------------- "How to read this" guide ----------------
+const GUIDE = [
+  ["tabs", "World, National, State, My Feeds", `<p>Each tab is a separate forecast. <b>World</b> and <b>National</b> are the same for everyone. <b>State</b> follows the location selected at the top (add more in ⚙︎). <b>My Feeds</b> scores the RSS feeds you added yourself.</p>`],
+  ["feels", "Feels like (the big number)", `<p>How dumb the <i>headlines</i> sound right now, compared with this area's normal over the last 14 days. It starts from the Actual IQ and moves 15 points for every standard deviation of extra (or less) headline dumbness, the way a weather "feels like" starts from the real temperature.</p><p>Every hour, each of the ~30 newest headlines is scored 0–3 on <b>clickbait</b>, <b>absurdity</b>, <b>outrage</b>, <b>triviality</b> and <b>incoherence</b>. "24h avg" is the day's average; the arrow shows the change over the last 3 hours.</p>`],
+  ["actual", "Actual IQ", `<p>Once a day, Claude reads the last 24 hours of news for this area, groups it into events, and scores the <i>reasoning and decision-making</i> in each one: logic, evidence, decision quality, humility and critical thinking. The result is an index from 70 to 120 where 100 is ordinary competent reasoning. It's a fixed scale, so it can rise or fall over months.</p><p>Tap the Actual IQ pill for the full report: every event, its scores, sources, what pulled the day up or down, and the trend chart. It scores reasoning in the news, never anyone's intelligence, and uses the same rubric for every party and group. It's satire with a methodology.</p>`],
+  ["calibrating", "Calibrating", `<p>A new area needs about 3 days of hourly readings to learn its own normal. Until then the chip shows progress, Feels like stays close to the Actual IQ, and it may borrow the national or World normal.</p>`],
+  ["conditions", "Conditions and advisories", `<p>A weather-style label for the Feels like number:</p><ul><li>🧠 115+ Brilliantly clear</li><li>☀️ 105–114 Mostly lucid</li><li>⛅ 95–104 Seasonal normal</li><li>🌧️ 85–94 Scattered nonsense</li><li>⛈️ 75–84 Stupidity Watch</li><li>🌪️ 65–74 Stupidity Warning</li><li>☄️ under 65 Extreme Stupidity Emergency</li></ul><p>The sky color follows the same scale.</p>`],
+  ["tiles", "The four tiles", `<p>All four come from the current headlines for this tab. Tap any tile for a plain-English reading of its number.</p><ul><li><b>Chance of hot takes:</b> share of headlines scoring 2+ (of 3) on outrage or clickbait.</li><li><b>Wind:</b> which kind of dumb is strongest, and how strong. Speed = that kind's average × 15 mph (45 is maxed out).</li><li><b>BS index:</b> average clickbait, 0–10.</li><li><b>Florida Man index:</b> how bizarre the events themselves are, 0–10.</li></ul>`],
+  ["chart", "Last 24 hours", `<p>Feels like for each hourly reading over the past day. The dashed line is 100. Peaks are hours when the headlines got dumber than usual.</p>`],
+  ["outlook", "5-day outlook", `<p>Not a prediction of events: it's the average Feels like for each weekday over the last 4 weeks. Mondays and election weeks tend to have their own character. It needs about a week of history before it fills in.</p>`],
+  ["compare", "Compared to here", `<p>The other tabs' Feels like next to this one. "6 pts dumber" means that tab's headlines currently feel 6 IQ points dumber than this one's.</p>`],
+  ["headlines", "Headlines", `<p>The headlines behind the current reading, linked to the original stories. The number on the right is the headline's dumbness score, 0–15 (the five 0–3 scores added up):</p><div class="swatches"><span style="background:#7cc4ff">0–2</span><span style="background:#8fe3b0">3–5</span><span style="background:#ffe27a">6–8</span><span style="background:#ffad5c">9–11</span><span style="background:#ff6b6b">12–15</span></div><p>Badges show which kinds of dumb scored 2 or more: 🤡 clickbait, 🌪️ absurd, 😡 outrage, 🥱 trivial, 🌀 incoherent. Use the filter pills to show only one kind, and the dashed button to flip between dumbest-first and smartest-first. "+2 sources" means other outlets ran the same story.</p>`],
+  ["report", "The Actual IQ report and trend", `<p><b>Biggest contributors</b> carry the most weight in the day's score (weight = importance × confidence). <b>Pulling up / dragging down</b> shows how many IQ points each event moved the day. Events without an identifiable decision-maker (storms, sports, accidents) or with thin reporting are <b>set aside</b> and listed with the reason.</p><p>The <b>trend chart</b> shows daily Actual IQ with a 7-day trend line. A ⚙ marks a change in the model, prompt or formula: scores on either side aren't strictly comparable. The note under the chart reports the latest check of whether the measuring itself has drifted.</p>`],
+  ["sources", "Where the news comes from", `<p>National: NPR, CBS News, Fox News, PBS NewsHour and The Hill. States: that state's statehouse newsroom plus news search. World: BBC and NPR World. Google News is added when it responds, but it's left out of Actual IQ to keep that input steady.</p>`],
+];
+function openGuide(section) {
+  if (!$("guideBody").childElementCount) {
+    $("guideBody").replaceChildren(...GUIDE.map(([id, title, html]) => {
+      const sec = el("section", { id: "g-" + id }, el("h3", {}, title));
+      const body = document.createElement("div"); body.innerHTML = html; // fixed, trusted text from this file
+      sec.append(body); return sec;
+    }));
+  }
+  openSheetEl("guide", true);
+  const target = section && $("g-" + section);
+  if (target) {
+    setTimeout(() => {
+      target.scrollIntoView({ block: "start", behavior: "smooth" });
+      target.classList.add("flash"); setTimeout(() => target.classList.remove("flash"), 1600);
+    }, 260);
+  } else $("guide").scrollTop = 0;
 }
 
 // ---------------- settings sheet ----------------
@@ -707,6 +769,8 @@ $("saveWorker").onclick = async () => {
 };
 fillCountries();
 $("closeReport").onclick = () => openSheetEl("report", false);
+$("closeGuide").onclick = () => openSheetEl("guide", false);
+$("guideBg").onclick = () => openSheetEl("guide", false);
 $("reportBg").onclick = () => openSheetEl("report", false);
 
 (async () => {
