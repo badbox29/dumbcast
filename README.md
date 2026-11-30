@@ -66,7 +66,7 @@ dumbcast/
 ### 3. Add Workers AI (recommended)
 
 Worker → **Settings → Bindings → Add → Workers AI**, variable name **exactly** `AI`. This gives free
-headline scoring for Feels like (Llama 3.1 8B fp8 by default). Without it, a
+headline scoring for Feels like. The Worker picks a current model by itself (see `WORKERS_AI_MODEL` below). Without it, a
 simple keyword scorer is used.
 
 ### 4. Set variables and secrets
@@ -88,7 +88,7 @@ Optional overrides (Text). The defaults are fine:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `WORKERS_AI_MODEL` | `@cf/meta/llama-3.1-8b-instruct-fp8` | Workers AI model for headline scoring. Cloudflare retires models; if the admin run reports a deprecated model, pick a current **non-reasoning** instruct model from the [catalog](https://developers.cloudflare.com/workers-ai/models/). Reasoning models (e.g. GLM-4.7 Flash) can return empty answers. |
+| `WORKERS_AI_MODEL` | *(automatic)* | Normally leave unset. The Worker lists the current Workers AI text models through the `AI` binding, skips deprecated, reasoning, vision, code and LoRA models, and picks a mid-size instruct model (Mistral, Llama, Gemma or Granite first). If that model is retired or returns empty answers, it switches to the next one on its own. The choice is saved in D1 and shown in the app footer and admin output. Set this only to force a specific model; if it fails, automatic selection takes over. |
 | `SCORER` | `workers-ai` (or `heuristic` without the AI binding) | Feels-like headline scorer: `workers-ai`, `claude` (Haiku, ~$8/mo with all states) or `heuristic` |
 | `ACTUAL_MODE` | `batch` | `batch` (50% off, results within the hour), `sync` (instant, full price) or `off` |
 | `ACTUAL_MODEL` | `claude-haiku-5-5` | Switch to `claude-sonnet-5-5` if the weekly audit says Haiku is off |
