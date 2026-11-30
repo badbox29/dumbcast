@@ -119,6 +119,20 @@ textarea { width: 100%; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, mono
 .dimrow { display: grid; grid-template-columns: 128px 1fr 32px; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); margin: 5px 0; }
 .ev ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
 .ev li a { color: #cfe0ff; }
+.trend { background: rgba(255,255,255,.05); border-radius: 14px; padding: 10px 12px; margin: 10px 0; }
+.trend-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trend-head h4 { margin: 4px 0; }
+.ranges { display: flex; gap: 4px; }
+.ranges .pill { font-size: 12px; padding: 4px 10px; }
+.trend-svg { width: 100%; height: auto; display: block; cursor: crosshair; margin-top: 4px; }
+.trend-svg .axis { fill: rgba(255,255,255,.5); font-size: 9px; }
+.trend-svg .mark { fill: #ffd27a; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--faint); margin-top: 2px; flex-wrap: wrap; }
+.legend .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ffe27a; }
+.legend .bar7 { display: inline-block; width: 16px; height: 3px; border-radius: 2px; background: #fff; vertical-align: middle; }
+.trend p { margin: 6px 0 2px; }
+.trend-detail { min-height: 1.3em; color: var(--dim); }
+.drift { margin-top: 6px; }
 .contrib { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 14px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.08); }
 .contrib:first-of-type { border-top: 0; }
 .contrib em { font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
