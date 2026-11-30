@@ -26,7 +26,9 @@ the same way as [Rounds](https://github.com/badbox29/rounds).
   and comparisons across tiers.
 - **Headline aggregator:** the headlines behind each reading, color-coded, linked, and filterable by
   clickbait, absurdity, outrage, trivia or incoherence. Sort dumbest-first or smartest-first.
-- **Actual IQ report** for World, US and each state, with the full method shown.
+- **Actual IQ report** for World, US and each state, with the full method shown, plus a **trend chart**
+  (30 days / 90 days / 1 year) with a 7-day trend line, ⚙ markers where the model, prompt or formula changed,
+  and the latest measuring-stick check.
 - **Custom RSS/Atom feeds**, scored into a personal "My Feeds" reading. They never affect the
   official numbers.
 - **Demo mode** with sample data whenever no Worker is connected.
@@ -108,7 +110,7 @@ Worker → **Settings → Triggers → Cron Triggers → Add**, schedule **`7 * 
 - **From 5 AM Eastern:** submit the day's Actual IQ batch. States someone adds later in the day are
   picked up on the next hour.
 - **Sundays:** headline-scorer calibration, plus a Sonnet re-score of three recent days to audit
-  Haiku.
+  Haiku. About every 4 weeks, the locked reference days are re-scored to check for drift.
 
 ### 6. Publish the frontend
 
@@ -196,9 +198,10 @@ roughly $0.06 per area per day.
 | `GET` | `/api/forecast?scopes=us,st:GA&mine=feed:…` | Feels like + Actual IQ summary + headlines per area |
 | `POST` | `/api/scopes` | Register a state (`{"kind":"state","state":"GA"}`) or feed (`{"kind":"feed","url":"…"}`) |
 | `GET` | `/api/report?scope=st:GA[&day=YYYY-MM-DD]` | Full Actual IQ report |
+| `GET` | `/api/trend?scope=us&days=30\|90\|365` | Daily Actual IQ, 7-day trend, measuring changes, latest drift check |
 | `GET` | `/api/calibration` | Headline-scorer drift + Haiku-vs-Sonnet audits |
 | `POST` | `/api/admin/run` | Fetch + score headlines now (admin) |
-| `POST` | `/api/admin/actual` | `{}` start today's Actual IQ, `{"action":"poll"}`, `{"action":"audit"}`, or `{"force":true,"scopes":["us"],"reason":"…"}` to re-run (admin) |
+| `POST` | `/api/admin/actual` | `{}` start today's Actual IQ, `{"action":"poll"}`, `{"action":"audit"}`, `{"action":"drift"}` (re-score the reference days now), or `{"force":true,"scopes":["us"],"reason":"…"}` to re-run (admin) |
 | `GET` | `/api/admin/usage` | Tokens and estimated cost, last 30 days (admin) |
 | `GET` | `/api/admin/calibration` | Same as `/api/calibration`, for curl (admin) |
 | — | Cron `7 * * * *` | Hourly pipeline + daily Actual IQ + weekly audit |
@@ -217,6 +220,8 @@ D1 tables, all created automatically:
 | `actual_events` | Every event: clusters, five dimension scores, confidence, impact, weight, inclusion and reason | Kept |
 | `actual_days` | The published numbers. Re-runs add a revision; originals are never overwritten. | Kept |
 | `actual_audits`, `calibration` | Weekly quality checks | Kept |
+| `actual_reference`, `actual_drift` | Locked reference days and their monthly re-scores (is the measuring stick drifting?) | Kept |
+| `settings` | Chosen Workers AI model and any models marked unusable | Kept |
 | `rate_limits` | Per-IP write timestamps | 1 day |
 
 ## News sources
