@@ -66,7 +66,7 @@ dumbcast/
 ### 3. Add Workers AI (recommended)
 
 Worker → **Settings → Bindings → Add → Workers AI**, variable name **exactly** `AI`. This gives free
-headline scoring for Feels like (GLM-4.7 Flash by default, within the free daily allowance). Without it, a
+headline scoring for Feels like (Llama 3.1 8B fp8 by default). Without it, a
 simple keyword scorer is used.
 
 ### 4. Set variables and secrets
@@ -88,7 +88,7 @@ Optional overrides (Text). The defaults are fine:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `WORKERS_AI_MODEL` | `@cf/zai-org/glm-4.7-flash` | Workers AI model for headline scoring. Cloudflare retires models; if the admin run reports a deprecated model, set a current one from the [catalog](https://developers.cloudflare.com/workers-ai/models/). |
+| `WORKERS_AI_MODEL` | `@cf/meta/llama-3.1-8b-instruct-fp8` | Workers AI model for headline scoring. Cloudflare retires models; if the admin run reports a deprecated model, pick a current **non-reasoning** instruct model from the [catalog](https://developers.cloudflare.com/workers-ai/models/). Reasoning models (e.g. GLM-4.7 Flash) can return empty answers. |
 | `SCORER` | `workers-ai` (or `heuristic` without the AI binding) | Feels-like headline scorer: `workers-ai`, `claude` (Haiku, ~$8/mo with all states) or `heuristic` |
 | `ACTUAL_MODE` | `batch` | `batch` (50% off, results within the hour), `sync` (instant, full price) or `off` |
 | `ACTUAL_MODEL` | `claude-haiku-5-5` | Switch to `claude-sonnet-5-5` if the weekly audit says Haiku is off |
