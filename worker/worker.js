@@ -12,9 +12,10 @@
 // Feed definitions, safe fetching (SSRF guards) and a dependency-free RSS/Atom parser.
 
 const MAX_BYTES = 2_000_000;
-const TIMEOUT_MS = 6000;
+const TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 3;
-const UA = "DumbCastBot/1.0 (satirical headline forecast)";
+// Some news sites (Google News especially) refuse obvious bot user agents from cloud IPs.
+const UA = "Mozilla/5.0 (compatible; DumbCast/1.0; +https://github.com/badbox29/dumbcast)";
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -58,10 +59,20 @@ const WORLD = {
     "https://www.aljazeera.com/xml/rss/all.xml",
   ],
 };
+// Google News often answers 503 to Cloudflare, so national news comes straight from a spread of outlets
+// (left to right of center, wire-heavy), with Google as a bonus when it cooperates.
 const NATIONAL = {
   key: "us", kind: "national", label: "United States",
-  feeds: [`https://news.google.com/rss?${US}`, `https://news.google.com/rss/headlines/section/topic/NATION?${US}`],
+  feeds: [
+    "https://feeds.npr.org/1001/rss.xml",
+    "https://www.cbsnews.com/latest/rss/main",
+    "https://moxie.foxnews.com/google-publisher/latest.xml",
+    "https://www.pbs.org/newshour/feeds/rss/headlines",
+    "https://thehill.com/news/feed/",
+    `https://news.google.com/rss?${US}`,
+  ],
 };
+const bingNews = q => `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`;
 
 const KEY_RE = /^(world|us|st:[A-Z]{2}|feed:[0-9a-f]{16})$/;
 
@@ -77,8 +88,9 @@ function stateDef(code) {
   const q = STATE_QUERY[code] || name;
   return {
     key: `st:${code}`, kind: "state", label: name,
-    // General state news + a government-heavy query, which is where most "reasoning events" live.
-    feeds: [gnSearch(q), gnSearch(`${q} (governor OR legislature OR "state senate" OR county OR court)`)],
+    // Bing News for general + government-heavy state news (where most "reasoning events" live), and
+    // Google News as a third source when it isn't refusing Cloudflare.
+    feeds: [bingNews(q), bingNews(`${q} governor OR legislature OR county OR court`), gnSearch(q)],
   };
 }
 
@@ -177,6 +189,15 @@ function safeLink(href) {
   catch { return ""; }
 }
 
+// Bing News wraps every link in a click-tracking redirect; the real article is in its url= parameter.
+function unwrapLink(href) {
+  try {
+    const u = new URL(href);
+    if (/(^|\.)bing\.com$/.test(u.hostname) && u.pathname.includes("apiclick") && u.searchParams.get("url")) return u.searchParams.get("url");
+  } catch {}
+  return href;
+}
+
 function parseFeed(xml, limit = 60) {
   xml = String(xml || "");
   const isAtom = /<feed[\s>]/i.test(xml) && !/<rss[\s>]/i.test(xml);
@@ -194,8 +215,8 @@ function parseFeed(xml, limit = 60) {
     } else {
       link = clean(tag(b, "link")) || clean(tag(b, "guid"));
     }
-    link = safeLink(link);
-    const srcM = !isAtom && b.match(/<source\b[^>]*>([\s\S]*?)<\/source>/i);
+    link = safeLink(unwrapLink(link));
+    const srcM = !isAtom && (b.match(/<source\b[^>]*>([\s\S]*?)<\/source>/i) || b.match(/<News:Source>([\s\S]*?)<\/News:Source>/i));
     const source = srcM ? clean(srcM[1]).slice(0, 80) : "";
     // Google News appends " - Publisher" to every title; strip it.
     if (source && title.endsWith(` - ${source}`)) title = title.slice(0, -(source.length + 3)).trim();
@@ -1178,7 +1199,9 @@ async function runCycle(env, { force = false } = {}) {
 async function runScope(env, key) {
   const s = await env.DB.prepare("SELECT key, feeds FROM scopes WHERE key=?").bind(key).first();
   if (!s) throw new Error("Unknown scope");
-  const feeds = JSON.parse(s.feeds);
+  // Built-in areas always use the feed list in this file, so updating worker.js updates them too.
+  const feeds = key === "world" ? WORLD.feeds : key === "us" ? NATIONAL.feeds
+    : key.startsWith("st:") ? stateDef(key.slice(3)).feeds : JSON.parse(s.feeds);
   const limit = Number(env.HEADLINES_PER_SCOPE || 30);
   const t = now();
 
@@ -1197,7 +1220,9 @@ async function runScope(env, key) {
 
   // Dedupe the same story across feeds; remember how many extra sources carried it.
   const seen = new Map();
+  const stale = t - 3 * 86400;
   for (const it of all) {
+    if (it.published && it.published < stale) continue; // search feeds include old stories
     const k = normTitle(it.title);
     if (k.length < 8) continue;
     const prev = seen.get(k);
@@ -1240,8 +1265,10 @@ async function runScope(env, key) {
        dupes=MAX(headlines.dupes, excluded.dupes), summary=COALESCE(excluded.summary, headlines.summary)`
   ).bind(key, it.hash, it.title, it.link, it.source, it.summary || null, it.published, it.dupes, t, t));
   stmts.push(env.DB.prepare("INSERT OR REPLACE INTO readings (scope, ts, mean, n) VALUES (?,?,?,?)").bind(key, t, mean, scored.length));
-  stmts.push(env.DB.prepare("UPDATE scopes SET last_run_at=?, fail_count=0, last_error=? WHERE key=?")
-    .bind(t, errors.length ? errors.join("; ").slice(0, 300) : null, key));
+  // A run that produced a reading clears the error: one flaky source out of several isn't worth flagging.
+  // (Partial failures still come back in the /api/admin/run output and the Worker logs.)
+  if (errors.length) console.log(`${key}: ${scored.length} headlines; source problems: ${errors.join("; ")}`);
+  stmts.push(env.DB.prepare("UPDATE scopes SET last_run_at=?, fail_count=0, last_error=NULL WHERE key=?").bind(t, key));
   await env.DB.batch(stmts);
   return { n: scored.length, mean: Number(mean.toFixed(2)), errors };
 }
