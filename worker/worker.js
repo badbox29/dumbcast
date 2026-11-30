@@ -494,21 +494,42 @@ async function currentModel(env) {
   return (aiModelCache = pick);
 }
 
+// Models disagree on parameters (max_tokens vs max_completion_tokens; some reject unknown ones outright),
+// so send the plainest request first and only vary it when a model complains. The variant that works is
+// remembered per model for this isolate.
+const AI_PARAM_VARIANTS = [
+  { max_tokens: 4000 },
+  { max_completion_tokens: 4000 },
+  {},
+];
+const aiVariant = new Map();
+const BAD_PARAM = /8007|BadRequest|parameter|param=|not supported|unrecognized|unexpected|invalid input/i;
+
 async function runWorkersAI(env, model, user) {
-  const r = await env.AI.run(model, {
-    messages: [{ role: "system", content: SYSTEM }, { role: "user", content: user }],
-    temperature: 0,
-    max_tokens: 4000, max_completion_tokens: 4000,     // older models read the first, newer the second
-    chat_template_kwargs: { enable_thinking: false },  // in case a reasoning model slips through
-  });
-  // Older models answer { response }, newer ones the OpenAI shape { choices: [{ message: { content } }] }.
-  const choice = r?.choices?.[0];
-  let text = typeof r === "string" ? r
-    : typeof r?.response === "string" ? r.response
-    : choice?.message?.content ?? (r?.response != null ? JSON.stringify(r.response) : "");
-  text = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
-  if (!text.trim()) throw Object.assign(new Error(`Empty reply from ${model}`), { dropModel: true });
-  return text;
+  const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: user }];
+  const start = aiVariant.get(model) ?? 0;
+  let lastErr;
+  for (let v = start; v < AI_PARAM_VARIANTS.length; v++) {
+    let r;
+    try {
+      r = await env.AI.run(model, { messages, temperature: 0, ...AI_PARAM_VARIANTS[v] });
+    } catch (e) {
+      lastErr = e;
+      if (BAD_PARAM.test(e.message) && !RETIRED.test(e.message)) continue; // try the next request shape
+      throw e;
+    }
+    // Older models answer { response }, newer ones the OpenAI shape { choices: [{ message: { content } }] }.
+    const choice = r?.choices?.[0];
+    let text = typeof r === "string" ? r
+      : typeof r?.response === "string" ? r.response
+      : choice?.message?.content ?? (r?.response != null ? JSON.stringify(r.response) : "");
+    text = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
+    if (!text.trim()) { lastErr = new Error(`Empty reply from ${model}`); continue; }
+    aiVariant.set(model, v);
+    return text;
+  }
+  // No request shape worked: this model isn't usable here.
+  throw Object.assign(new Error(`${model} unusable: ${String(lastErr?.message || lastErr).slice(0, 160)}`), { dropModel: true });
 }
 
 // Retired / unknown model errors from Workers AI: switch models instead of failing.
