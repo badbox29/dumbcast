@@ -393,8 +393,11 @@ async function scoreHeadlines(env, titles) {
       res = parseScores(text, chunk.length);
     } catch (e) {
       console.error("scoring chunk failed:", e.message);
+      out.error = `${mode} scorer: ${e.message}`.slice(0, 200);
     }
-    for (let j = 0; j < chunk.length; j++) out.push(res[j] || null);
+    // Anything the AI couldn't score gets a keyword score for this run only (marked so it isn't cached;
+    // the AI tries again next hour). A broken AI binding degrades the numbers instead of blanking the app.
+    for (let j = 0; j < chunk.length; j++) out.push(res[j] || { ...heuristic(chunk[j]), fallback: true });
   }
   return out;
 }
@@ -1001,7 +1004,7 @@ export default {
 };
 
 async function route(req, env, ctx, url, p) {
-  if (p === "/api/forecast" && req.method === "GET") return forecast(url, env);
+  if (p === "/api/forecast" && req.method === "GET") return forecast(url, env, ctx);
   if (p === "/api/scopes" && req.method === "POST") {
     if (!(req.headers.get("content-type") || "").includes("application/json")) throw new HttpError(415, "JSON only");
     return addScope(req, env, ctx);
@@ -1113,7 +1116,7 @@ async function addScope(req, env, ctx) {
 }
 
 // ---------- API: forecast for a set of scopes ----------
-async function forecast(url, env) {
+async function forecast(url, env, ctx) {
   await ensureWorld(env);
   const split = s => (s || "").split(",").map(x => x.trim()).filter(Boolean);
   const keys = [...new Set(["world", ...split(url.searchParams.get("scopes"))])];
@@ -1129,6 +1132,15 @@ async function forecast(url, env) {
   const memo = new Map();
   const scopes = {};
   for (const k of keys) scopes[k] = await scopeForecast(env, k, t, memo);
+
+  // First reading on demand: any requested area that has never been fetched (e.g. World and US right
+  // after deploy) gets scored now instead of waiting for the hourly cron. Claiming last_run_at first
+  // means simultaneous visitors can't start duplicate runs.
+  const fresh = [...keys, ...mine].filter(k => scopes[k]?.pending || (mine.includes(k))).slice(0, 4);
+  for (const k of fresh) {
+    const claim = await env.DB.prepare("UPDATE scopes SET last_run_at=? WHERE key=? AND last_run_at IS NULL").bind(t, k).run();
+    if (claim?.meta?.changes === 1) ctx.waitUntil(runScope(env, k).catch(e => console.error("first run failed", k, e.message)));
+  }
   const out = { now: t, scorer: scorerName(env), scopes };
   if (url.searchParams.has("mine")) out.mine = await mineForecast(env, mine, t, memo);
   return json(out);
@@ -1203,11 +1215,13 @@ async function runScope(env, key) {
   if (todo.length) {
     const scores = await scoreHeadlines(env, todo.map(i => i.title));
     const stmts = [];
+    if (scores.error) errors.push(scores.error);
     todo.forEach((it, idx) => {
       const sc = scores[idx];
       if (!sc) return;
       const row = { ...sc, total: totalOf(sc) };
       cmap.set(it.hash, row);
+      if (sc.fallback) return; // used for this reading, not cached
       stmts.push(env.DB.prepare(
         "INSERT OR REPLACE INTO score_cache (title_hash, c, a, o, t, x, total, scorer, scored_at) VALUES (?,?,?,?,?,?,?,?,?)"
       ).bind(it.hash, row.c, row.a, row.o, row.t, row.x, row.total, scorerName(env), t));
