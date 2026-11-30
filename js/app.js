@@ -292,7 +292,7 @@ async function openReport(key, name) {
   $("reportTitle").textContent = `Actual IQ · ${name}`;
   $("reportBody").replaceChildren(el("div", { class: "empty" }, "Loading the report…"));
   openSheetEl("report", true);
-  try { renderReport(await api("/api/report?scope=" + encodeURIComponent(key))); }
+  try { renderReport(await api("/api/report?scope=" + encodeURIComponent(key))); loadTrend(key, trendDays); }
   catch (e) { $("reportBody").replaceChildren(el("div", { class: "empty" }, e.message)); }
 }
 const fmtDay = d => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
@@ -328,6 +328,7 @@ function renderReport(R) {
     el("div", { class: "lead" }, el("div", { class: "iq" }, R.iq ?? "—"),
       el("div", {}, el("b", {}, fmtDay(R.day)), el("small", {}, `DICS ${R.dics?.toFixed(1) ?? "—"} of 100 · ${R.n} events scored, ${R.excluded} set aside · ${R.confidenceLabel} confidence`))),
     R.summary ? el("p", {}, R.summary) : null,
+    el("div", { id: "trendBox", class: "trend" }, el("div", { class: "hint" }, "Loading the trend…")),
     R.blendedWith != null ? el("p", {}, `Thin news day here, so ${Math.round(R.blendShare * 100)}% of this score leans on today's national reading (raw state score: ${(70 + R.rawDics / 2).toFixed(0)}).`) : null,
     R.revisions.length > 1 ? el("p", {}, `Revised ${R.revisions.length - 1}× today. Original: ${Math.round(R.revisions[0].iq)}. Reason: ${R.revisions[R.revisions.length - 1].reason || "re-run"}.`) : null,
     el("h4", {}, "Biggest contributors"), ...R.top.map(t => evCard(byIdx.get(t.idx))),
@@ -339,6 +340,72 @@ function renderReport(R) {
     el("p", {}, "Each news event with an identifiable decision-maker is scored 0–100 on logical coherence (25%), evidence (25%), decision quality (20%), intellectual humility (15%) and critical thinking (15%). Dimensions the reporting can't support are marked n/a and their weight is spread over the rest. Events are weighted by ln(1 + impact) × confidence; anything under 40% confidence is set aside. The weighted average is the DICS, and Actual IQ = 70 + DICS ÷ 2, so 60 → 100."),
     el("p", {}, "This scores reasoning reflected in the news, never people's intelligence, and applies the same rubric to every party, group and institution. It's satire with a methodology, built from headlines and snippets rather than full articles."),
     el("div", { class: "hint" }, `${R.method.model} · prompt ${R.method.promptVersion} · mapping ${R.method.mappingVersion} · ${R.method.items} headlines in`));
+}
+
+// ---------------- Actual IQ trend ----------------
+let trendDays = 90;
+async function loadTrend(key, days) {
+  trendDays = days;
+  const box = $("trendBox"); if (!box) return;
+  try { renderTrend(key, await api(`/api/trend?scope=${encodeURIComponent(key)}&days=${days}`)); }
+  catch (e) { box.replaceChildren(el("div", { class: "hint" }, "Trend unavailable: " + e.message)); }
+}
+
+function driftNote(d) {
+  if (!d) return "Measuring-stick check starts once a few reference days exist. The first check runs about a month in.";
+  const when = new Date(d.ts * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+  if (Math.abs(d.shiftIQ) < 1) return `Measuring stick steady: reference days re-scored ${when} came within ${d.typicalIQ} IQ of their original scores.`;
+  return `Heads-up: reference days now score ${d.shiftIQ > 0 ? "+" : ""}${d.shiftIQ} IQ compared with when they were first scored (checked ${when}). Part of any recent change may be the measuring, not the news.`;
+}
+
+function renderTrend(key, T) {
+  const box = $("trendBox");
+  const ranges = el("div", { class: "ranges" }, ...[30, 90, 365].map(d =>
+    el("button", { class: "pill" + (d === T.days ? " on" : ""), onclick: () => loadTrend(key, d) }, d === 365 ? "1 yr" : `${d} days`)));
+  const head = el("div", { class: "trend-head" }, el("h4", {}, "Actual IQ over time"), ranges);
+  const P = T.points || [];
+  if (P.length < 2) {
+    fill(box, head, el("div", { class: "hint" }, "The trend appears after a few days of Actual IQ."), el("div", { class: "hint drift" }, driftNote(T.drift)));
+    return;
+  }
+  const NS = "http://www.w3.org/2000/svg", W = 340, H = 150, padL = 26, padR = 6, padT = 10, padB = 18;
+  const lo = Math.floor(Math.min(95, ...P.map(p => p.iq)) - 2), hi = Math.ceil(Math.max(105, ...P.map(p => p.iq)) + 2);
+  const t0 = Date.parse(P[0].day), t1 = Date.parse(P[P.length - 1].day) || t0 + 1;
+  const x = day => padL + ((Date.parse(day) - t0) / Math.max(1, t1 - t0)) * (W - padL - padR);
+  const y = v => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "trend-svg");
+  const add = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text) n.textContent = text; svg.append(n); return n; };
+  for (const v of [lo + (hi - lo) * 0.15, 100, hi - (hi - lo) * 0.15].map(Math.round)) {
+    add("line", { x1: padL, x2: W - padR, y1: y(v), y2: y(v), stroke: "rgba(255,255,255," + (v === 100 ? ".35" : ".1") + ")", "stroke-dasharray": v === 100 ? "4 4" : "", "stroke-width": 1 });
+    add("text", { x: padL - 4, y: y(v) + 3, "text-anchor": "end", class: "axis" }, String(v));
+  }
+  for (const c of T.changes || []) {
+    add("line", { x1: x(c.day), x2: x(c.day), y1: padT, y2: H - padB, stroke: "#ffd27a", "stroke-dasharray": "2 3", "stroke-width": 1 });
+    add("text", { x: x(c.day) + 3, y: padT + 8, class: "axis mark" }, "⚙");
+  }
+  const path = k => P.map((p, i) => `${i ? "L" : "M"}${x(p.day).toFixed(1)},${y(p[k]).toFixed(1)}`).join(" ");
+  add("path", { d: path("iq"), fill: "none", stroke: "rgba(255,255,255,.35)", "stroke-width": 1.2 });
+  for (const p of P) add("circle", { cx: x(p.day), cy: y(p.iq), r: P.length > 120 ? 1.2 : 2, fill: dicsColor((p.iq - 70) * 2) });
+  add("path", { d: path("avg7"), fill: "none", stroke: "#fff", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  const fmt = d => new Date(d + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+  add("text", { x: padL, y: H - 4, class: "axis" }, fmt(P[0].day));
+  add("text", { x: W - padR, y: H - 4, "text-anchor": "end", class: "axis" }, fmt(P[P.length - 1].day));
+  const detail = el("div", { class: "hint trend-detail" }, "Tap the chart for a day's details.");
+  svg.addEventListener("click", ev => {
+    const r = svg.getBoundingClientRect(), vx = ((ev.clientX - r.left) / r.width) * W;
+    const p = P.reduce((a, b) => Math.abs(x(b.day) - vx) < Math.abs(x(a.day) - vx) ? b : a);
+    const ch = (T.changes || []).find(c => c.day === p.day);
+    detail.textContent = `${fmt(p.day)}: Actual IQ ${Math.round(p.iq)}, 7-day trend ${Math.round(p.avg7)} · ${p.n} events · ${Math.round(p.confidence * 100)}% confidence${p.blended ? " · leaned on national" : ""}${ch ? " · ⚙ " + ch.what : ""}`;
+  });
+  const first = P[0].avg7, last = P[P.length - 1].avg7, delta = Math.round((last - first) * 10) / 10;
+  const summary = Math.abs(delta) < 1 ? `Flat over this period (7-day trend ${Math.round(last)}).`
+    : `The 7-day trend went from ${Math.round(first)} to ${Math.round(last)} (${delta > 0 ? "+" : ""}${delta}).`;
+  fill(box, head, svg,
+    el("div", { class: "legend" }, el("span", {}, el("i", { class: "dot" }), " daily"), el("span", {}, el("i", { class: "bar7" }), " 7-day trend"), T.changes?.length ? el("span", {}, "⚙ measuring changed") : null),
+    el("p", {}, summary), detail,
+    T.changes?.length ? el("div", { class: "hint" }, "Measuring changes: " + T.changes.map(c => `${fmt(c.day)} (${c.what})`).join("; ") + ". Scores either side of a ⚙ aren't strictly comparable.") : null,
+    el("div", { class: "hint drift" }, driftNote(T.drift)));
 }
 
 // ---------------- settings sheet ----------------
@@ -492,6 +559,20 @@ const Demo = (() => {
       if (b.kind === "feed") return { key: "feed:" + hashStr(b.url).toString(16).padStart(16, "0").slice(0, 16), label: b.label || new URL(b.url).hostname, preview: ["(Demo) Headlines from this feed would appear here", "(Demo) The live version fetches and validates the feed"] };
     }
     if (path.startsWith("/api/report")) return report(new URLSearchParams(path.split("?")[1]).get("scope"));
+    if (path.startsWith("/api/trend")) {
+      const qp = new URLSearchParams(path.split("?")[1]), days = Number(qp.get("days")) || 90, key = qp.get("scope");
+      seed = hashStr("t" + key) % 2147483646 + 1;
+      const points = [];
+      for (let k = days - 1; k >= 0; k--) {
+        const day = new Date(Date.now() - k * 86400e3).toISOString().slice(0, 10);
+        const wave = 3 * Math.sin((days - k) / 9) - (days - k) * (days > 100 ? 0.012 : 0.03);
+        points.push({ day, iq: Math.round((98 + wave + (rand() - .5) * 8) * 10) / 10, n: 8 + Math.floor(rand() * 10), confidence: .55 + rand() * .25, blended: key.startsWith("st:") && rand() > .7 });
+      }
+      points.forEach((p, i) => { const w = points.slice(Math.max(0, i - 6), i + 1); p.avg7 = Math.round(w.reduce((a, b) => a + b.iq, 0) / w.length * 10) / 10; });
+      const cut = points[Math.floor(points.length * .6)].day;
+      return { scope: key, days, points, changes: [{ day: cut, what: "prompt → dici-1.1" }],
+        drift: { ts: Date.now() / 1000 - 5 * 86400, model: "claude-haiku-5-5", promptVersion: "dici-1.1", days: 6, shiftIQ: 0.4, typicalIQ: 0.7 } };
+    }
     if (path.startsWith("/api/forecast")) {
       const q = new URLSearchParams(path.split("?")[1]);
       const keys = ["world", ...(q.get("scopes") || "").split(",").filter(Boolean)];
