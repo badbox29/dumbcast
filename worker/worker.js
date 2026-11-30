@@ -74,9 +74,9 @@ const STATE_QUERY = { GA: "Georgia state", WA: "Washington state", NY: "New York
 const WORLD = {
   key: "world", kind: "world", label: "World",
   feeds: [
-    `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`,
     "https://feeds.bbci.co.uk/news/world/rss.xml",
     "https://feeds.npr.org/1004/rss.xml",
+    `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`,
   ],
 };
 // Google News often answers 503 to Cloudflare, so national news comes straight from a spread of outlets
@@ -648,6 +648,7 @@ async function gatherInput(env, scope, t) {
   const { results } = await env.DB.prepare(
     `SELECT title, link, source, summary, published, dupes FROM headlines
       WHERE scope=? AND last_seen > ? AND (published IS NULL OR published > ?)
+        AND (via IS NULL OR via NOT LIKE '%google%')   -- stable inputs: Google News is intermittent from Cloudflare
       ORDER BY dupes DESC, COALESCE(published, first_seen) DESC LIMIT ?`
   ).bind(scope, t - 26 * 3600, t - 36 * 3600, MAX_ITEMS).all();
   return results || [];
@@ -958,6 +959,96 @@ async function auditActual(env) {
   return out;
 }
 
+// ---------- reference set: is the measuring stick itself drifting? ----------
+// The first few scored days for World and US are locked in as a reference set (their exact inputs are already
+// stored). About monthly, they're re-scored with today's model and prompt. If the same news now scores
+// differently, the measurement moved, not the news, and the trend chart says so.
+const REF_PER_SCOPE = 3, DRIFT_EVERY = 28 * 86400;
+
+async function enrollReferences(env) {
+  for (const scope of ["us", "world"]) {
+    const have = (await env.DB.prepare("SELECT COUNT(*) AS n FROM actual_reference WHERE scope=?").bind(scope).first()).n;
+    if (have >= REF_PER_SCOPE) continue;
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.day, r.model, r.prompt_version, d.raw_dics FROM actual_runs r
+         JOIN actual_days d ON d.run_id = r.id
+        WHERE r.scope=? AND r.status='done' AND d.raw_dics IS NOT NULL AND r.n_items >= 20
+          AND r.id NOT IN (SELECT run_id FROM actual_reference)
+          AND r.day NOT IN (SELECT day FROM actual_reference WHERE scope=?)
+        ORDER BY r.day ASC, r.id DESC LIMIT ?`
+    ).bind(scope, scope, REF_PER_SCOPE - have).all();
+    const seenDays = new Set();
+    for (const r of results || []) {
+      if (seenDays.has(r.day)) continue; seenDays.add(r.day);
+      await env.DB.prepare("INSERT OR IGNORE INTO actual_reference (run_id, scope, day, model, prompt_version, base_dics, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(r.id, scope, r.day, r.model, r.prompt_version, r.raw_dics, Math.floor(Date.now() / 1000)).run();
+    }
+  }
+}
+
+async function driftCheck(env, { force = false } = {}) {
+  if (!env.ANTHROPIC_API_KEY || mode(env) === "off") return { skipped: "Actual IQ is off" };
+  await enrollReferences(env);
+  const last = (await env.DB.prepare("SELECT MAX(ts) AS t FROM actual_drift").first())?.t || 0;
+  if (!force && Math.floor(Date.now() / 1000) - last < DRIFT_EVERY) return { skipped: "checked recently" };
+  const { results: refs } = await env.DB.prepare(
+    `SELECT f.run_id, f.scope, f.day, f.base_dics, r.user_prompt, r.input_json FROM actual_reference f JOIN actual_runs r ON r.id = f.run_id ORDER BY f.scope, f.day`
+  ).all();
+  if (!refs?.length) return { skipped: "no reference days yet (needs a few scored days with 20+ headlines)" };
+  const ts = Math.floor(Date.now() / 1000), out = [];
+  for (const f of refs) {
+    try {
+      const { text, usage } = await claudeMessage(env, { model: model(env), system: ACTUAL_SYSTEM, user: f.user_prompt, maxTokens: 8000 });
+      const agg = aggregate(scoreEvents(parseActual(text, JSON.parse(f.input_json || "[]").length).events));
+      const now = agg?.rawDics ?? null;
+      await env.DB.prepare(
+        "INSERT INTO actual_drift (ts, run_id, scope, day, model, prompt_version, base_dics, now_dics, diff, cost) VALUES (?,?,?,?,?,?,?,?,?,?)"
+      ).bind(ts, f.run_id, f.scope, f.day, model(env), ACTUAL_PROMPT_VERSION, f.base_dics, now, now === null ? null : now - f.base_dics, costOf(model(env), usage)).run();
+      out.push({ scope: f.scope, day: f.day, base: f.base_dics, now });
+    } catch (e) { out.push({ scope: f.scope, day: f.day, error: e.message }); }
+  }
+  return { checked: out.length, results: out };
+}
+
+// Latest drift check, in IQ points (DICS diff ÷ 2).
+async function driftSummary(env) {
+  const row = await env.DB.prepare(
+    "SELECT ts, model, prompt_version, COUNT(*) AS n, AVG(diff) AS mean, AVG(ABS(diff)) AS mae FROM actual_drift WHERE ts = (SELECT MAX(ts) FROM actual_drift) AND diff IS NOT NULL"
+  ).first();
+  if (!row?.n) return null;
+  return { ts: row.ts, model: row.model, promptVersion: row.prompt_version, days: row.n,
+    shiftIQ: Number((row.mean / 2).toFixed(1)), typicalIQ: Number((row.mae / 2).toFixed(1)) };
+}
+
+// ---------- trend ----------
+async function trendData(env, scope, days) {
+  const since = etDay(Date.now() - days * 86400e3);
+  const { results } = await env.DB.prepare(
+    `SELECT d.day, d.iq, d.dics, d.n_events AS n, d.confidence, d.model, d.prompt_version, d.mapping_version, d.blended_with
+       FROM actual_days d
+       JOIN (SELECT day, MAX(revision) AS rev FROM actual_days WHERE scope=? AND day >= ? GROUP BY day) m
+         ON m.day = d.day AND m.rev = d.revision
+      WHERE d.scope=? AND d.iq IS NOT NULL ORDER BY d.day ASC`
+  ).bind(scope, since, scope).all();
+  const points = (results || []).map(r => ({ day: r.day, iq: Number(r.iq.toFixed(1)), n: r.n, confidence: Number((r.confidence || 0).toFixed(2)), blended: r.blended_with !== null }));
+  // 7-day rolling average: the "underlying trend".
+  points.forEach((p, i) => {
+    const win = points.slice(Math.max(0, i - 6), i + 1);
+    p.avg7 = Number((win.reduce((a, x) => a + x.iq, 0) / win.length).toFixed(1));
+  });
+  // Where the measuring stick changed: model, prompt or mapping.
+  const changes = [];
+  (results || []).forEach((r, i) => {
+    if (!i) return;
+    const prev = results[i - 1], what = [];
+    if (r.model !== prev.model) what.push(`model → ${String(r.model).replace(/^claude-/, "")}`);
+    if (r.prompt_version !== prev.prompt_version) what.push(`prompt → ${r.prompt_version}`);
+    if (r.mapping_version !== prev.mapping_version) what.push(`formula → ${r.mapping_version}`);
+    if (what.length) changes.push({ day: r.day, what: what.join(", ") });
+  });
+  return { scope, days, points, changes, drift: await driftSummary(env) };
+}
+
 async function usageReport(env) {
   const since = etDay(Date.now() - 30 * 86400e3);
   const runs = await env.DB.prepare(
@@ -1121,6 +1212,8 @@ async function mineForecast(env, keys, t, memo) {
 // daily Actual IQ batch (after 5 AM Eastern) and the weekly calibration/audit (Sundays).
 
 const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS actual_reference ( run_id INTEGER PRIMARY KEY, scope TEXT NOT NULL, day TEXT NOT NULL, model TEXT, prompt_version TEXT, base_dics REAL NOT NULL, created_at INTEGER NOT NULL )",
+  "CREATE TABLE IF NOT EXISTS actual_drift ( ts INTEGER NOT NULL, run_id INTEGER NOT NULL, scope TEXT, day TEXT, model TEXT, prompt_version TEXT, base_dics REAL, now_dics REAL, diff REAL, cost REAL, PRIMARY KEY (ts, run_id) )",
   "CREATE TABLE IF NOT EXISTS settings ( key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER )",
   "CREATE TABLE IF NOT EXISTS scopes ( key TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, feeds TEXT NOT NULL, created_at INTEGER NOT NULL, last_requested_at INTEGER NOT NULL, last_run_at INTEGER, fail_count INTEGER NOT NULL DEFAULT 0, last_error TEXT )",
   "CREATE TABLE IF NOT EXISTS score_cache ( title_hash TEXT PRIMARY KEY, c INTEGER NOT NULL, a INTEGER NOT NULL, o INTEGER NOT NULL, t INTEGER NOT NULL, x INTEGER NOT NULL, total INTEGER NOT NULL, scorer TEXT, scored_at INTEGER NOT NULL )",
@@ -1139,9 +1232,13 @@ const SCHEMA = [
 ];
 
 let schemaReady = null; // once per isolate
+// Columns added after first release. ALTER fails harmlessly when the column already exists.
+const MIGRATIONS = ["ALTER TABLE headlines ADD COLUMN via TEXT"];
 function ensureSchema(env) {
   if (!env.DB) throw new HttpError(500, "D1 binding DB is not configured");
-  schemaReady ??= env.DB.batch(SCHEMA.map(q => env.DB.prepare(q))).catch(e => { schemaReady = null; throw e; });
+  schemaReady ??= env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)))
+    .then(() => Promise.all(MIGRATIONS.map(q => Promise.resolve().then(() => env.DB.prepare(q).run()).catch(() => null))))
+    .catch(e => { schemaReady = null; throw e; });
   return schemaReady;
 }
 
@@ -1219,6 +1316,12 @@ async function route(req, env, ctx, url, p) {
     return r ? json(r) : json({ error: "No Actual IQ report for that scope yet" }, 404);
   }
   if (p === "/api/calibration" && req.method === "GET") return calibrationReport(env);
+  if (p === "/api/trend" && req.method === "GET") {
+    const scope = url.searchParams.get("scope") || "us";
+    if (!KEY_RE.test(scope) || scope.startsWith("feed:")) throw new HttpError(400, "Bad scope");
+    const days = [30, 90, 365].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 90;
+    return json(await trendData(env, scope, days));
+  }
 
   if (p.startsWith("/api/admin/")) {
     requireAdmin(req, env);
@@ -1230,6 +1333,7 @@ async function route(req, env, ctx, url, p) {
       const b = await req.json().catch(() => ({}));
       if (b.action === "poll") return json(await pollBatches(env));
       if (b.action === "audit") return json(await auditActual(env));
+      if (b.action === "drift") return json(await driftCheck(env, { force: true }));
       const scopes = Array.isArray(b.scopes) ? b.scopes.filter(k => KEY_RE.test(k)) : null;
       return json(await startDaily(env, { scopes, force: !!b.force, reason: typeof b.reason === "string" ? b.reason.slice(0, 200) : null }));
     }
@@ -1253,7 +1357,10 @@ export async function hourly(env, ms = Date.now()) {
   const lastCal = (await env.DB.prepare("SELECT MAX(ts) AS t FROM calibration").first())?.t || 0;
   if (dow === 0 && now() - lastCal > 6 * 86400) {
     await safe("calibrate", () => calibrate(env));
-    if (env.ANTHROPIC_API_KEY) await safe("audit", () => auditActual(env));
+    if (env.ANTHROPIC_API_KEY) {
+      await safe("audit", () => auditActual(env));
+      await safe("drift", () => driftCheck(env)); // enrolls reference days; re-scores them about every 4 weeks
+    }
   }
   if (!env.ANTHROPIC_API_KEY) return;
   await safe("poll", () => pollBatches(env));
@@ -1379,6 +1486,9 @@ async function runCycle(env, { force = false } = {}) {
 }
 
 // Built-in areas always use the feed list in this file, so updating worker.js updates them too.
+// Google News comes and goes from Cloudflare, so it's left out of Actual IQ to keep that day-to-day input
+// stable (it still counts toward Feels like). Bing is kept: it's a state's only general-news source.
+const isSearchFeed = via => /google/i.test(via || "");
 const sourceName = url => {
   try { const u = new URL(url); return u.hostname.replace(/^(www|feeds|moxie)\./, "") + (u.hostname.includes("google") || u.hostname.includes("bing") ? " search" : ""); }
   catch { return url.slice(0, 40); }
@@ -1402,7 +1512,7 @@ async function runScope(env, key) {
   fetched.forEach((r, i) => {
     const name = sourceName(feeds[i]);
     if (r.status === "fulfilled") {
-      all.push(...r.value.items.map(it => ({ ...it, source: it.source || r.value.title || "" })));
+      all.push(...r.value.items.map(it => ({ ...it, source: it.source || r.value.title || "", via: name })));
       sources.push(`${name}: ${r.value.items.length}`);
       if (!r.value.items.length) errors.push(`${name}: no items`);
     } else {
@@ -1425,7 +1535,9 @@ async function runScope(env, key) {
     const k = normTitle(it.title);
     if (k.length < 8) continue;
     const prev = seen.get(k);
-    if (prev) prev.dupes++; else seen.set(k, { ...it, norm: k, dupes: 0 });
+    if (!prev) seen.set(k, { ...it, norm: k, dupes: 0 });
+    else if (isSearchFeed(prev.via) && !isSearchFeed(it.via)) seen.set(k, { ...it, norm: k, dupes: prev.dupes + 1 }); // keep the direct copy
+    else prev.dupes++;
   }
   const items = [...seen.values()].sort((a, b) => (b.published || 0) - (a.published || 0)).slice(0, limit);
   for (const it of items) it.hash = (await sha(it.norm)).slice(0, 20);
@@ -1458,11 +1570,12 @@ async function runScope(env, key) {
   const mean = scored.reduce((sum, i) => sum + cmap.get(i.hash).total, 0) / scored.length;
 
   const stmts = scored.map(it => env.DB.prepare(
-    `INSERT INTO headlines (scope, title_hash, title, link, source, summary, published, dupes, first_seen, last_seen)
-     VALUES (?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO headlines (scope, title_hash, title, link, source, summary, published, dupes, first_seen, last_seen, via)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(scope, title_hash) DO UPDATE SET last_seen=excluded.last_seen, link=excluded.link,
-       dupes=MAX(headlines.dupes, excluded.dupes), summary=COALESCE(excluded.summary, headlines.summary)`
-  ).bind(key, it.hash, it.title, it.link, it.source, it.summary || null, it.published, it.dupes, t, t));
+       dupes=MAX(headlines.dupes, excluded.dupes), summary=COALESCE(excluded.summary, headlines.summary),
+       via=CASE WHEN headlines.via IS NULL OR headlines.via LIKE '%google%' THEN excluded.via ELSE headlines.via END`
+  ).bind(key, it.hash, it.title, it.link, it.source, it.summary || null, it.published, it.dupes, t, t, it.via || null));
   stmts.push(env.DB.prepare("INSERT OR REPLACE INTO readings (scope, ts, mean, n) VALUES (?,?,?,?)").bind(key, t, mean, scored.length));
   // A run that produced a reading clears the error: one flaky source out of several isn't worth flagging.
   // (Partial failures still come back in the /api/admin/run output and the Worker logs.)
@@ -1494,8 +1607,13 @@ async function calibrationReport(env, raw = false) {
   const data = {
     headlines: { note: "mae = mean absolute error vs. expected anchor totals (0-15 scale). Rising mae means the scorer drifted.", runs: results || [], dims: DIMS },
     actual: { note: "Weekly re-score of recent days by a stronger model. |diff| under ~5 DICS points (2.5 IQ) means Haiku is doing fine.", audits: audits || [] },
+    drift: {
+      note: "Monthly re-score of fixed reference days with the current model + prompt. A steady shift means the measuring stick moved, not the news.",
+      latest: await driftSummary(env),
+      reference: (await env.DB.prepare("SELECT scope, day, model, prompt_version, ROUND(base_dics,1) AS base_dics FROM actual_reference ORDER BY scope, day").all()).results || [],
+    },
   };
   return raw ? data : json(data);
 }
 
-export { _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
+export { gatherInput, trendData, driftCheck, enrollReferences, _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
