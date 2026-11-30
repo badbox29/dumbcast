@@ -396,19 +396,27 @@ function parseScores(text, n) {
 }
 
 // Workers AI retires models regularly; override with the WORKERS_AI_MODEL variable if this one goes away.
-const DEFAULT_WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash";
+// A plain (non-reasoning) instruct model fits best: the task is short, and reasoning models can spend
+// their whole token budget thinking and return nothing.
+const DEFAULT_WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
 async function callWorkersAI(env, user) {
-  const r = await env.AI.run(env.WORKERS_AI_MODEL || DEFAULT_WORKERS_AI_MODEL, {
+  const model = env.WORKERS_AI_MODEL || DEFAULT_WORKERS_AI_MODEL;
+  const r = await env.AI.run(model, {
     messages: [{ role: "system", content: SYSTEM }, { role: "user", content: user }],
-    max_tokens: 2000, temperature: 0,
+    temperature: 0,
+    max_tokens: 4000, max_completion_tokens: 4000,        // older models read the first, newer the second
+    chat_template_kwargs: { enable_thinking: false },     // asks reasoning models (GLM, Qwen) to skip thinking
   });
   // Older models answer { response }, newer ones the OpenAI shape { choices: [{ message: { content } }] }.
+  const choice = r?.choices?.[0];
   let text = typeof r === "string" ? r
     : typeof r?.response === "string" ? r.response
-    : r?.choices?.[0]?.message?.content ?? (r?.response != null ? JSON.stringify(r.response) : "");
-  // Reasoning models may prepend their thinking; only the answer after it matters.
-  text = String(text).replace(/<think>[\s\S]*?<\/think>/gi, "");
-  if (!text.trim()) throw new Error(`Empty reply from ${env.WORKERS_AI_MODEL || DEFAULT_WORKERS_AI_MODEL}`);
+    : choice?.message?.content ?? (r?.response != null ? JSON.stringify(r.response) : "");
+  text = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
+  if (!text.trim()) {
+    const why = choice?.finish_reason === "length" ? " (ran out of tokens, likely while reasoning; use a non-reasoning model)" : "";
+    throw new Error(`Empty reply from ${model}${why}`);
+  }
   return text;
 }
 
