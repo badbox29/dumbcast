@@ -395,17 +395,111 @@ function parseScores(text, n) {
   return out;
 }
 
-// Workers AI retires models regularly; override with the WORKERS_AI_MODEL variable if this one goes away.
-// A plain (non-reasoning) instruct model fits best: the task is short, and reasoning models can spend
-// their whole token budget thinking and return nothing.
-const DEFAULT_WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
-async function callWorkersAI(env, user) {
-  const model = env.WORKERS_AI_MODEL || DEFAULT_WORKERS_AI_MODEL;
+// ── Workers AI model selection ──────────────────────────────────────────────
+// Cloudflare retires Workers AI models often, so nothing is hardcoded as "the" model. The Worker asks the AI
+// binding for the current text-generation catalog, skips anything deprecated, reasoning-based, vision, code
+// or LoRA, and picks a mid-size general instruct model. The pick is saved in D1. If a model is retired or
+// returns nothing, it is marked bad and the next candidate is tried in the same run.
+// WORKERS_AI_MODEL (optional) is tried first; if it fails, automatic selection takes over.
+const FALLBACK_MODELS = [ // used only if the binding can't list models
+  "@cf/mistralai/mistral-small-3.1-24b-instruct",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/meta/llama-3.2-3b-instruct",
+  "@cf/ibm-granite/granite-4.0-h-micro",
+];
+const FAMILY_RANK = ["mistral", "llama", "gemma", "granite", "phi", "qwen"]; // known-good at short JSON tasks
+const SKIP_NAME = /lora|vision|guard|coder|code|math|r1|qwq|gpt-oss|reason|think|glm|kimi|deepseek|embed|whisper|tts|-2-7b|llama-2|tinyllama/i;
+let aiModelCache = null;           // per isolate
+let aiBadCache = null;
+
+async function aiSetting(env, key, value) {
+  if (value === undefined) return (await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first())?.value ?? null;
+  await env.DB.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at")
+    .bind(key, value, Math.floor(Date.now() / 1000)).run();
+}
+// Bad marks expire after 7 days, so an account-wide hiccup can't blacklist every model for good.
+const BAD_TTL = 7 * 86400e3;
+async function badModels(env) {
+  if (!aiBadCache) {
+    let saved = {};
+    try { saved = JSON.parse(await aiSetting(env, "workers_ai_bad") || "{}"); } catch {}
+    if (Array.isArray(saved)) saved = {};
+    aiBadCache = new Map(Object.entries(saved).filter(([, ts]) => Date.now() - ts < BAD_TTL));
+  }
+  return aiBadCache;
+}
+async function saveBad(env) { await aiSetting(env, "workers_ai_bad", JSON.stringify(Object.fromEntries([...(await badModels(env))].slice(-50)))); }
+async function markBadModel(env, model, why) {
+  const bad = await badModels(env);
+  bad.set(model, Date.now());
+  console.log(`Workers AI model ${model} dropped: ${why}`);
+  await saveBad(env);
+  if (aiModelCache === model) aiModelCache = null;
+  if ((await aiSetting(env, "workers_ai_model")) === model) await aiSetting(env, "workers_ai_model", "");
+}
+
+const sizeOf = name => { const m = String(name).match(/(\d+(?:\.\d+)?)b\b/i); return m ? Number(m[1]) : 8; };
+function rankModels(list) {
+  const today = Date.now();
+  const ok = list.filter(m => {
+    const name = m.name || m.id || "";
+    if (!name.startsWith("@cf/") || SKIP_NAME.test(name)) return false;
+    const task = (m.task?.name || m.task || "").toString().toLowerCase();
+    if (task && !task.includes("text generation")) return false;
+    const blob = JSON.stringify(m).toLowerCase();
+    if (blob.includes("reasoning") || blob.includes("deprecated")) return false;
+    for (const p of m.properties || []) {
+      if (/deprecation/i.test(p.property_id || "") && Date.parse(p.value) < today + 14 * 86400e3) return false;
+    }
+    return true;
+  });
+  const score = m => {
+    const name = (m.name || "").toLowerCase();
+    const fam = FAMILY_RANK.findIndex(f => name.includes(f));
+    const size = sizeOf(name);
+    const sizeScore = size >= 7 && size <= 32 ? 0 : size > 32 ? 2 : 1;   // mid-size first
+    return (fam < 0 ? 10 : fam) * 10 + sizeScore * 3 + (name.includes("instruct") ? 0 : 1) + (name.includes("fast") ? 0 : 0.5);
+  };
+  return ok.sort((a, b) => score(a) - score(b)).map(m => m.name);
+}
+
+async function candidateModels(env) {
+  let found = [];
+  try {
+    if (typeof env.AI.models === "function") {
+      const res = await env.AI.models({ task: "Text Generation", per_page: 200 });
+      found = rankModels(Array.isArray(res) ? res : res?.result || []);
+    }
+  } catch (e) { console.log("AI.models() unavailable:", e.message); }
+  const bad = await badModels(env);
+  return [...new Set([...found, ...FALLBACK_MODELS])].filter(m => !bad.has(m));
+}
+
+async function currentModel(env) {
+  const bad = await badModels(env);
+  if (env.WORKERS_AI_MODEL && !bad.has(env.WORKERS_AI_MODEL)) return env.WORKERS_AI_MODEL;
+  if (aiModelCache && !bad.has(aiModelCache)) return aiModelCache;
+  const saved = await aiSetting(env, "workers_ai_model");
+  if (saved && !bad.has(saved)) return (aiModelCache = saved);
+  let [pick] = await candidateModels(env);
+  if (!pick) {
+    // Everything is marked bad: more likely an account-level problem than every model being retired.
+    // Start over on the next call rather than staying stuck.
+    (await badModels(env)).clear(); await saveBad(env);
+    throw new Error("Every Workers AI model failed; will retry them all next run");
+  }
+  await aiSetting(env, "workers_ai_model", pick);
+  console.log("Workers AI model selected:", pick);
+  return (aiModelCache = pick);
+}
+
+async function runWorkersAI(env, model, user) {
   const r = await env.AI.run(model, {
     messages: [{ role: "system", content: SYSTEM }, { role: "user", content: user }],
     temperature: 0,
-    max_tokens: 4000, max_completion_tokens: 4000,        // older models read the first, newer the second
-    chat_template_kwargs: { enable_thinking: false },     // asks reasoning models (GLM, Qwen) to skip thinking
+    max_tokens: 4000, max_completion_tokens: 4000,     // older models read the first, newer the second
+    chat_template_kwargs: { enable_thinking: false },  // in case a reasoning model slips through
   });
   // Older models answer { response }, newer ones the OpenAI shape { choices: [{ message: { content } }] }.
   const choice = r?.choices?.[0];
@@ -413,12 +507,31 @@ async function callWorkersAI(env, user) {
     : typeof r?.response === "string" ? r.response
     : choice?.message?.content ?? (r?.response != null ? JSON.stringify(r.response) : "");
   text = String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
-  if (!text.trim()) {
-    const why = choice?.finish_reason === "length" ? " (ran out of tokens, likely while reasoning; use a non-reasoning model)" : "";
-    throw new Error(`Empty reply from ${model}${why}`);
-  }
+  if (!text.trim()) throw Object.assign(new Error(`Empty reply from ${model}`), { dropModel: true });
   return text;
 }
+
+// Retired / unknown model errors from Workers AI: switch models instead of failing.
+const RETIRED = /5028|5035|deprecat|no such model|not found|unknown model|invalid model|5007|requires workers paid/i; // 5035: not on this plan
+
+async function callWorkersAI(env, user) {
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const model = await currentModel(env);
+    try {
+      const text = await runWorkersAI(env, model, user);
+      lastModelUsed = model;
+      return text;
+    } catch (e) {
+      lastErr = e;
+      if (e.dropModel || RETIRED.test(e.message)) { await markBadModel(env, model, e.message.slice(0, 120)); continue; }
+      throw e; // rate limits, outages: don't blacklist the model
+    }
+  }
+  throw lastErr;
+}
+let lastModelUsed = null;
+const _resetAiCache = () => { aiModelCache = null; aiBadCache = null; lastModelUsed = null; };
 
 async function callClaude(env, user) {
   const { text } = await claudeMessage(env, { model: env.CLAUDE_MODEL || "claude-haiku-5-5", system: SYSTEM, user, maxTokens: 2000 });
@@ -986,6 +1099,7 @@ async function mineForecast(env, keys, t, memo) {
 // daily Actual IQ batch (after 5 AM Eastern) and the weekly calibration/audit (Sundays).
 
 const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS settings ( key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER )",
   "CREATE TABLE IF NOT EXISTS scopes ( key TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, feeds TEXT NOT NULL, created_at INTEGER NOT NULL, last_requested_at INTEGER NOT NULL, last_run_at INTEGER, fail_count INTEGER NOT NULL DEFAULT 0, last_error TEXT )",
   "CREATE TABLE IF NOT EXISTS score_cache ( title_hash TEXT PRIMARY KEY, c INTEGER NOT NULL, a INTEGER NOT NULL, o INTEGER NOT NULL, t INTEGER NOT NULL, x INTEGER NOT NULL, total INTEGER NOT NULL, scorer TEXT, scored_at INTEGER NOT NULL )",
   "CREATE TABLE IF NOT EXISTS headlines ( scope TEXT NOT NULL, title_hash TEXT NOT NULL, title TEXT NOT NULL, link TEXT NOT NULL, source TEXT, summary TEXT, published INTEGER, dupes INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (scope, title_hash) )",
@@ -1207,7 +1321,8 @@ async function forecast(url, env, ctx) {
     const claim = await env.DB.prepare("UPDATE scopes SET last_run_at=? WHERE key=? AND last_run_at IS NULL").bind(t, k).run();
     if (claim?.meta?.changes === 1) ctx.waitUntil(runScope(env, k).catch(e => console.error("first run failed", k, e.message)));
   }
-  const out = { now: t, scorer: scorerName(env), scopes };
+  const model = scorerName(env) === "workers-ai" ? (await aiSetting(env, "workers_ai_model")) || "" : "";
+  const out = { now: t, scorer: model ? `workers-ai · ${model.replace(/^@cf\/[^/]+\//, "")}` : scorerName(env), scopes };
   if (url.searchParams.has("mine")) out.mine = await mineForecast(env, mine, t, memo);
   return json(out);
 }
@@ -1332,7 +1447,8 @@ async function runScope(env, key) {
   if (errors.length) console.log(`${key}: ${scored.length} headlines; source problems: ${errors.join("; ")}`);
   stmts.push(env.DB.prepare("UPDATE scopes SET last_run_at=?, fail_count=0, last_error=NULL WHERE key=?").bind(t, key));
   await env.DB.batch(stmts);
-  return { n: scored.length, mean: Number(mean.toFixed(2)), sources, ...(errors.length ? { problems: errors } : {}) };
+  const scorer = scorerName(env) === "workers-ai" ? `workers-ai ${lastModelUsed || (await aiSetting(env, "workers_ai_model")) || "?"}` : scorerName(env);
+  return { n: scored.length, mean: Number(mean.toFixed(2)), scorer, sources, ...(errors.length ? { problems: errors } : {}) };
 }
 
 // ---------- weekly drift check ----------
@@ -1360,4 +1476,4 @@ async function calibrationReport(env, raw = false) {
   return raw ? data : json(data);
 }
 
-export { scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
+export { _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
