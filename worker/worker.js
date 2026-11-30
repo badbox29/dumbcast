@@ -374,7 +374,8 @@ function buildUserPrompt(titles) {
 
 function parseScores(text, n) {
   const s = String(text ?? "");
-  const start = s.indexOf("["), end = s.lastIndexOf("]");
+  const end = s.lastIndexOf("]");
+  let start = s.lastIndexOf("[{", end); if (start < 0) start = s.indexOf("[");
   if (start < 0 || end <= start) throw new Error("Model output had no JSON array");
   const arr = JSON.parse(s.slice(start, end + 1));
   if (!Array.isArray(arr)) throw new Error("Model output was not an array");
@@ -394,12 +395,21 @@ function parseScores(text, n) {
   return out;
 }
 
+// Workers AI retires models regularly; override with the WORKERS_AI_MODEL variable if this one goes away.
+const DEFAULT_WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 async function callWorkersAI(env, user) {
-  const r = await env.AI.run(env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct", {
+  const r = await env.AI.run(env.WORKERS_AI_MODEL || DEFAULT_WORKERS_AI_MODEL, {
     messages: [{ role: "system", content: SYSTEM }, { role: "user", content: user }],
-    max_tokens: 1500, temperature: 0,
+    max_tokens: 2000, temperature: 0,
   });
-  return typeof r?.response === "string" ? r.response : JSON.stringify(r?.response ?? r);
+  // Older models answer { response }, newer ones the OpenAI shape { choices: [{ message: { content } }] }.
+  let text = typeof r === "string" ? r
+    : typeof r?.response === "string" ? r.response
+    : r?.choices?.[0]?.message?.content ?? (r?.response != null ? JSON.stringify(r.response) : "");
+  // Reasoning models may prepend their thinking; only the answer after it matters.
+  text = String(text).replace(/<think>[\s\S]*?<\/think>/gi, "");
+  if (!text.trim()) throw new Error(`Empty reply from ${env.WORKERS_AI_MODEL || DEFAULT_WORKERS_AI_MODEL}`);
+  return text;
 }
 
 async function callClaude(env, user) {
@@ -1342,4 +1352,4 @@ async function calibrationReport(env, raw = false) {
   return raw ? data : json(data);
 }
 
-export { runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
+export { scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
