@@ -520,6 +520,92 @@ $("testWorker").onclick = async () => {
   if (r.ok) { m.className = "msg ok"; m.textContent = `Connected. Feels-like scorer: ${r.info.scorer}; Actual IQ: ${r.info.actual}. Saving will also check that this site is in the Worker's ALLOWED_ORIGINS.`; }
   else m.textContent = r.error;
 };
+// ---------------- move setup between devices ----------------
+// A setup code is "DUMBCAST1:" + base64url(JSON). It only holds what this browser already stores; scope keys
+// are left out on purpose, since the other device registers its own with its Worker.
+const SETUP_PREFIX = "DUMBCAST1:";
+const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64url = s => decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/"))));
+
+function setupCode() {
+  return SETUP_PREFIX + b64url(JSON.stringify({
+    v: 1,
+    locations: state.locations.map(L => ({ label: L.label, state: L.state })),
+    feeds: state.feeds.map(f => ({ url: f.url, label: f.label })),
+    workerUrl: workerUrl() || undefined,
+  }));
+}
+
+function readSetup(code) {
+  const raw = String(code || "").trim().replace(/\s+/g, "");
+  if (!raw.startsWith(SETUP_PREFIX)) throw new Error("That doesn't look like a DumbCast setup code.");
+  let d;
+  try { d = JSON.parse(unb64url(raw.slice(SETUP_PREFIX.length))); } catch { throw new Error("The setup code is incomplete or damaged. Copy it again."); }
+  if (!d || d.v !== 1) throw new Error("Unsupported setup code version.");
+  const locations = (Array.isArray(d.locations) ? d.locations : [])
+    .filter(L => L && STATES[L.state]).map(L => ({ label: String(L.label || STATES[L.state]).slice(0, 40), state: L.state }));
+  const feeds = (Array.isArray(d.feeds) ? d.feeds : [])
+    .filter(f => f && safeHref(f.url)).map(f => ({ url: safeHref(f.url), label: String(f.label || "").slice(0, 80) }));
+  const worker = d.workerUrl && safeHref(d.workerUrl) ? d.workerUrl.replace(/\/+$/, "") : "";
+  return { locations, feeds, worker };
+}
+
+$("copySetup").onclick = async () => {
+  const m = $("setupMsg"), code = setupCode();
+  m.className = "msg";
+  try { await navigator.clipboard.writeText(code); m.className = "msg ok"; m.textContent = `Copied: ${state.locations.length} location(s), ${state.feeds.length} feed(s)${workerUrl() ? " and the Worker URL" : ""}. Paste it on the other device.`; }
+  catch {
+    // Clipboard blocked (e.g. not https): show the code to copy by hand.
+    $("pasteBox").hidden = false; $("fSetup").value = code; $("fSetup").select();
+    m.textContent = "Couldn't reach the clipboard. The code is selected in the box; copy it from there.";
+  }
+};
+$("showPaste").onclick = () => { $("pasteBox").hidden = !$("pasteBox").hidden; if (!$("pasteBox").hidden) $("fSetup").focus(); };
+
+$("applySetup").onclick = async () => {
+  const m = $("setupMsg"); m.className = "msg"; m.textContent = "";
+  let s;
+  try { s = readSetup($("fSetup").value); } catch (e) { m.textContent = e.message; return; }
+  $("applySetup").disabled = true;
+  try {
+    // Worker URL first, if this device has none yet (never silently replaces one that's set).
+    if (s.worker && !workerUrl()) {
+      const t = await testWorker(s.worker);
+      if (!t.ok) throw new Error(`The code's Worker didn't answer: ${t.error}`);
+      store.set("workerUrl", s.worker); $("fWorker").value = s.worker;
+      await detect();
+    }
+    // Locations: add any this device doesn't have (same state + name).
+    let addedL = 0;
+    for (const L of s.locations) {
+      if (state.locations.length >= MAX_LOCS) break;
+      if (state.locations.some(x => x.state === L.state && x.label === L.label)) continue;
+      state.locations.push({ id: Date.now() + addedL, label: L.label, state: L.state, stKey: null });
+      addedL++;
+    }
+    // Drop the starter "Atlanta, GA" if the code brought real locations and it was never customised.
+    if (addedL && state.locations[0]?.id === 1 && s.locations.every(L => !(L.state === "GA" && L.label === "Atlanta, GA"))) state.locations.shift();
+    store.set("locations", state.locations);
+    // Feeds: register each with this device's Worker (feeds it already tracks cost nothing).
+    let addedF = 0, failed = [];
+    for (const f of s.feeds) {
+      if (state.feeds.length >= MAX_FEEDS) break;
+      if (state.feeds.some(x => x.url === f.url)) continue;
+      try {
+        const r = await register({ kind: "feed", url: f.url, label: f.label });
+        if (!state.feeds.some(x => x.key === r.key)) { state.feeds.push({ key: r.key, url: f.url, label: r.label || f.label || new URL(f.url).hostname }); addedF++; }
+      } catch (e) { failed.push(`${f.label || f.url}: ${e.message}`); }
+    }
+    store.set("feeds", state.feeds);
+    state.sel = 0; store.set("sel", 0);
+    m.className = failed.length ? "msg" : "msg ok";
+    m.textContent = `Added ${addedL} location(s) and ${addedF} feed(s).` + (failed.length ? ` Couldn't add: ${failed.join("; ")}` : "");
+    $("fSetup").value = ""; if (!failed.length) $("pasteBox").hidden = true;
+    renderSheet(); await refresh();
+  } catch (e) { m.textContent = e.message; }
+  $("applySetup").disabled = false;
+};
+
 $("saveWorker").onclick = async () => {
   const m = $("workerMsg"), v = $("fWorker").value.trim().replace(/\/+$/, "");
   m.className = "msg"; m.textContent = "Checking…";
