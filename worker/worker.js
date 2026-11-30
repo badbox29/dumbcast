@@ -1096,7 +1096,8 @@ async function mineForecast(env, keys, t, memo) {
   return {
     key: "mine", kind: "mine", label: "My Feeds", updated,
     raw: Number(mean.toFixed(2)), actual: null, actualIQ: 100, feels: feelsLike(mean, b), feels24: null, trend: 0,
-    baseline: { from: "world", calibrating: b.calibrating, progress: 1 },
+    // My Feeds is always judged against the World normal, so it's calibrated exactly as far as World is.
+    baseline: { from: b.from, calibrating: b.from !== "world", progress: Number(b.progress.toFixed(2)) },
     history: [], outlook: [], ...summarize(all), headlines: all.slice(0, 60),
   };
 }
