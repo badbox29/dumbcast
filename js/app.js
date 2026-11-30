@@ -164,7 +164,7 @@ function render() {
     el("div", { class: "cond" }, `${icon} ${cond}`),
     actualButton(r),
     el("div", { class: "meta" }, `${r.feels24 != null ? "24h avg feels like " + r.feels24 + " · " : ""}${trend}`),
-    r.baseline?.calibrating ? el("span", { class: "chip" }, `Calibrating ${Math.round((r.baseline.progress || 0) * 100)}% · using ${r.baseline.from === "prior" ? "default" : r.baseline.from.split(":")[0] === "nat" ? "national" : "world"} normal`) : null,
+    r.baseline?.calibrating ? el("span", { class: "chip" }, calibrationLabel(r)) : null,
   );
 
   const adv = el("div", { class: "card advisory", style: `border-left-color:${scoreColor(Math.round((100 - r.feels) / 3 + 5))}` },
@@ -188,6 +188,15 @@ function schedulePendingRefresh() {
   if (pendingTimer || pendingTries >= 15) return;
   pendingTries++;
   pendingTimer = setTimeout(() => { pendingTimer = null; refresh(); }, 20000);
+}
+
+// "Calibrating 40% · using national normal": which history the reading is compared against until the area
+// has enough of its own.
+function calibrationLabel(r) {
+  const b = r.baseline, pct = Math.round((b.progress || 0) * 100);
+  const using = { prior: "a default normal", early: "its first few hours", us: "the national normal", world: "the World normal" }[b.from]
+    || (b.from && b.from.startsWith("st:") ? "the state normal" : "a default normal");
+  return r.kind === "mine" ? `Calibrating ${pct}% · measured against World, which is still filling in` : `Calibrating ${pct}% · using ${using}`;
 }
 
 function actualButton(r) {
