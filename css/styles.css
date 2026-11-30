@@ -133,6 +133,23 @@ textarea { width: 100%; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, mono
 .trend p { margin: 6px 0 2px; }
 .trend-detail { min-height: 1.3em; color: var(--dim); }
 .drift { margin-top: 6px; }
+.linkbtn { border: 0; background: none; color: var(--dim); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; padding: 6px; margin-top: 4px; }
+.qi { border: 0; background: none; color: var(--faint); font-size: 13px; padding: 0 4px; margin-left: 2px; vertical-align: 1px; line-height: 1; }
+.qi:hover, .linkbtn:hover { color: #fff; }
+.card h3 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.tile { cursor: pointer; user-select: none; transition: background .15s; }
+.tile:hover { background: rgba(255,255,255,.16); }
+.tile .tap { font-size: 10px; color: var(--faint); font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tile.explain .tile-v { font-size: 15px; font-weight: 500; }
+.tile.explain .tile-d { color: var(--text); font-size: 13px; line-height: 1.4; }
+.guide section { padding: 10px 0; border-top: 1px solid rgba(255,255,255,.08); scroll-margin-top: 10px; }
+.guide section:first-of-type { border-top: 0; }
+.guide section h3 { font-size: 15px; margin: 0 0 4px; }
+.guide section p, .guide section li { color: var(--dim); font-size: 14px; margin: 4px 0; }
+.guide section ul { padding-left: 18px; margin: 4px 0; }
+.guide section.flash { background: rgba(255,255,255,.07); border-radius: 10px; padding-left: 8px; padding-right: 8px; transition: background 1.5s; }
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.swatches span { font-size: 12px; color: #1b2a44; padding: 2px 8px; border-radius: 6px; font-weight: 600; }
 .contrib { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 14px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.08); }
 .contrib:first-of-type { border-top: 0; }
 .contrib em { font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
