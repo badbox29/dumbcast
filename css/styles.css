@@ -68,9 +68,9 @@ a { color: inherit; }
 .cmp:first-of-type { border-top: 0; }
 .cmp em { font-style: normal; color: var(--dim); }
 
-.filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 8px; }
-.filters::-webkit-scrollbar { display: none; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
 .filters .pill { font-size: 12px; padding: 5px 10px; }
+.filters .sort { background: transparent; border-style: dashed; font-weight: 600; margin-right: 4px; }
 .hl { display: grid; grid-template-columns: 5px 1fr 34px; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.1); }
 .hl:first-child { border-top: 0; }
 .hl .stripe { border-radius: 3px; }
