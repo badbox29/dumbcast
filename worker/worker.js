@@ -923,8 +923,7 @@ async function fullReport(env, scope, day = null) {
       weight: e.weight, included: e.included, excludeReason: e.exclude_reason, explanation: e.explanation, uncertainties: e.uncertainties,
     })),
     method: {
-      promptVersion: d.prompt_version, mappingVersion: d.mapping_version, model: d.model, mode: run?.mode,
-      items: run?.n_items, tokens: { input: run?.input_tokens, output: run?.output_tokens }, cost: run?.cost,
+      promptVersion: d.prompt_version, mappingVersion: d.mapping_version, model: d.model, items: run?.n_items,
       weights: DIMW, confidenceMin: CONF_MIN, formula: "Event = Σ(dim × weight) over assessable dims ÷ their weight · Event weight = ln(1+impact) × confidence · DICS = Σ(score × weight) ÷ Σweight · IQ = 70 + 0.5 × DICS",
     },
   };
@@ -1131,7 +1130,7 @@ async function scopeForecast(env, key, t, memo) {
   const scope = await env.DB.prepare("SELECT key, kind, label, last_run_at, last_error FROM scopes WHERE key=?").bind(key).first();
   if (!scope) return { key, missing: true };
   const latest = await env.DB.prepare("SELECT ts, mean, n FROM readings WHERE scope=? ORDER BY ts DESC LIMIT 1").bind(key).first();
-  const base = { key, kind: scope.kind, label: scope.label, lastError: scope.last_error || null };
+  const base = { key, kind: scope.kind, label: scope.label, hadProblem: !!scope.last_error }; // details: /api/admin/status
   if (!latest) return { ...base, pending: true, actual: scope.kind === "feed" ? null : await actualSummary(env, key) };
 
   const b = await baselineFor(env, key, t, memo);
@@ -1270,9 +1269,8 @@ export default {
 
     // Health check: open CORS, no auth (the app's Settings → Test button).
     if (req.method === "GET" && (p === "/" || p === "/ping" || p === "/api/health")) {
-      const lastCron = await cronHeartbeat(env);
-      return json({ ok: true, app: "dumbcast", scorer: scorerName(env), actual: env.ANTHROPIC_API_KEY ? (env.ACTUAL_MODE || "batch") : "off",
-        lastCron, cronOk: cronOk(lastCron), ts: Date.now() }, 200, { "Access-Control-Allow-Origin": "*" });
+      // Public and unauthenticated: say only that this is a DumbCast Worker. Details live at /api/admin/status.
+      return json({ ok: true, app: "dumbcast" }, 200, { "Access-Control-Allow-Origin": "*" });
     }
 
     // Admin routes are for curl/scripts: ADMIN_TOKEN instead of an Origin.
@@ -1293,7 +1291,7 @@ export default {
       return res;
     } catch (e) {
       if (!(e instanceof HttpError)) console.error(e);
-      return json({ error: e.status ? e.message : "Internal error: " + (e.message || e) }, e.status || 500, cors);
+      return json({ error: e.status ? e.message : "Something went wrong. Try again in a bit." }, e.status || 500, cors); // details stay in the logs
     }
   },
 
@@ -1328,6 +1326,17 @@ async function route(req, env, ctx, url, p) {
     requireAdmin(req, env);
     if (p === "/api/admin/usage" && req.method === "GET") return json(await usageReport(env));
     if (p === "/api/admin/calibration" && req.method === "GET") return calibrationReport(env);
+    if (p === "/api/admin/status" && req.method === "GET") {
+      const lastCron = await cronHeartbeat(env);
+      const { results: problems } = await env.DB.prepare("SELECT key, last_error, datetime(last_run_at,'unixepoch') AS last_run_utc FROM scopes WHERE last_error IS NOT NULL").all();
+      return json({
+        lastCron, lastCronUtc: lastCron ? new Date(lastCron * 1000).toISOString() : null, cronOk: cronOk(lastCron),
+        scorer: scorerName(env), workersAiModel: await aiSetting(env, "workers_ai_model"),
+        modelsMarkedBad: JSON.parse((await aiSetting(env, "workers_ai_bad")) || "{}"),
+        actual: env.ANTHROPIC_API_KEY ? { mode: env.ACTUAL_MODE || "batch", model: env.ACTUAL_MODEL || "claude-haiku-5-5" } : "off",
+        scopeProblems: problems || [],
+      });
+    }
     if (p === "/api/admin/run" && req.method === "POST") return json(await runCycle(env, { force: true }));
     if (p === "/api/admin/calibrate" && req.method === "POST") return json(await calibrate(env));
     if (p === "/api/admin/actual" && req.method === "POST") {
@@ -1459,9 +1468,8 @@ async function forecast(url, env, ctx) {
     const claim = await env.DB.prepare("UPDATE scopes SET last_run_at=? WHERE key=? AND last_run_at IS NULL").bind(t, k).run();
     if (claim?.meta?.changes === 1) ctx.waitUntil(runScope(env, k).catch(e => console.error("first run failed", k, e.message)));
   }
-  const model = scorerName(env) === "workers-ai" ? (await aiSetting(env, "workers_ai_model")) || "" : "";
   const lastCron = await cronHeartbeat(env);
-  const out = { now: t, lastCron, cronOk: cronOk(lastCron), scorer: model ? `workers-ai · ${model.replace(/^@cf\/[^/]+\//, "")}` : scorerName(env), scopes };
+  const out = { now: t, lastCron, cronOk: cronOk(lastCron), scopes };
   if (url.searchParams.has("mine")) out.mine = await mineForecast(env, mine, t, memo);
   return json(out);
 }
