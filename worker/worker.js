@@ -1270,8 +1270,9 @@ export default {
 
     // Health check: open CORS, no auth (the app's Settings → Test button).
     if (req.method === "GET" && (p === "/" || p === "/ping" || p === "/api/health")) {
-      return json({ ok: true, app: "dumbcast", scorer: scorerName(env), actual: env.ANTHROPIC_API_KEY ? (env.ACTUAL_MODE || "batch") : "off", ts: Date.now() },
-        200, { "Access-Control-Allow-Origin": "*" });
+      const lastCron = await cronHeartbeat(env);
+      return json({ ok: true, app: "dumbcast", scorer: scorerName(env), actual: env.ANTHROPIC_API_KEY ? (env.ACTUAL_MODE || "batch") : "off",
+        lastCron, cronOk: cronOk(lastCron), ts: Date.now() }, 200, { "Access-Control-Allow-Origin": "*" });
     }
 
     // Admin routes are for curl/scripts: ADMIN_TOKEN instead of an Origin.
@@ -1348,9 +1349,17 @@ function etClock(ms) {
   return { hour: Number(parts.hour) % 24, dow: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday) };
 }
 
+// Last time the hourly Cron Trigger ran (unix seconds), or null if it never has.
+async function cronHeartbeat(env) {
+  try { await ensureSchema(env); const v = Number(await aiSetting(env, "last_cron")); return v || null; } catch { return null; }
+}
+const cronOk = last => !!last && Date.now() / 1000 - last < 2.5 * 3600;
+
 export async function hourly(env, ms = Date.now()) {
   const safe = (name, p) => Promise.resolve().then(p).catch(e => console.error(`${name} failed:`, e.message));
   await ensureSchema(env);
+  // Heartbeat: lets the app (and /ping) notice when the Cron Trigger has gone missing.
+  await safe("heartbeat", () => aiSetting(env, "last_cron", String(Math.floor(ms / 1000))));
   await safe("cycle", () => runCycle(env));
   const { hour, dow } = etClock(ms);
   // Weekly (Sunday, Eastern): headline-scorer calibration + Sonnet audit of recent Actual IQ days.
@@ -1451,7 +1460,8 @@ async function forecast(url, env, ctx) {
     if (claim?.meta?.changes === 1) ctx.waitUntil(runScope(env, k).catch(e => console.error("first run failed", k, e.message)));
   }
   const model = scorerName(env) === "workers-ai" ? (await aiSetting(env, "workers_ai_model")) || "" : "";
-  const out = { now: t, scorer: model ? `workers-ai · ${model.replace(/^@cf\/[^/]+\//, "")}` : scorerName(env), scopes };
+  const lastCron = await cronHeartbeat(env);
+  const out = { now: t, lastCron, cronOk: cronOk(lastCron), scorer: model ? `workers-ai · ${model.replace(/^@cf\/[^/]+\//, "")}` : scorerName(env), scopes };
   if (url.searchParams.has("mine")) out.mine = await mineForecast(env, mine, t, memo);
   return json(out);
 }
