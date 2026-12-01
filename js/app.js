@@ -183,7 +183,7 @@ function render() {
 
   fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c), headlinesCard(r));
   showCronWarning();
-  $("foot").textContent = `Updated ${ago(r.updated)}${r.hadProblem ? " · some sources didn't respond" : ""}`;
+  $("foot").textContent = [`Updated ${ago(r.updated)}`, state.data.scoredBy ? `scored by ${state.data.scoredBy}` : "", r.hadProblem ? "some sources didn't respond" : ""].filter(Boolean).join(" · ");
 }
 
 // If the Worker's Cron Trigger is missing or failing, nothing updates on its own. Say so plainly.
@@ -654,7 +654,7 @@ const Demo = (() => {
       for (const k of keys) scopes[k] = scope(k, k, k.split(":")[0], k === "world" ? 0.15 : k === "us" ? 0.35 : 0.6);
       const feeds = (q.get("mine") || "").split(",").filter(Boolean);
       const mine = feeds.length ? { ...scope("mine:" + feeds.join(), "My Feeds", "mine", 0.4), history: [], outlook: [], feels24: null } : { empty: true };
-      return { now: Date.now() / 1000, scorer: "demo", scopes, mine };
+      return { now: Date.now() / 1000, scoredBy: "sample data", scopes, mine };
     }
     throw new Error("Not available in demo");
   }
