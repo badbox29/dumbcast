@@ -278,15 +278,39 @@ function headers(env) {
   return { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" };
 }
 
-function messageParams({ model, system, user, maxTokens = 4000 }) {
-  return { model, max_tokens: maxTokens, temperature: 0, system, messages: [{ role: "user", content: user }] };
+// Only the parameters every Claude model accepts. Newer models reject sampling settings like temperature,
+// so none are sent. If Claude ever reports another parameter as deprecated/unsupported, it's remembered
+// (settings.claude_drop) and left out from then on; see learnClaudeError.
+let claudeDropCache = null;
+async function claudeDrops(env) {
+  if (!claudeDropCache) { try { claudeDropCache = new Set(JSON.parse((await aiSetting(env, "claude_drop")) || "[]")); } catch { claudeDropCache = new Set(); } }
+  return claudeDropCache;
+}
+const CLAUDE_OPTIONAL = new Set(["system"]); // droppable without breaking the request (model/messages/max_tokens never are)
+async function learnClaudeError(env, msg) {
+  const m = String(msg).match(/`(\w+)`\s+is\s+(?:deprecated|not supported|unsupported)|(?:unknown|unsupported|unexpected)\s+(?:parameter|field)[:\s]+`?(\w+)`?/i);
+  const param = m && (m[1] || m[2]);
+  if (!param || ["model", "messages", "max_tokens"].includes(param)) return null;
+  const drops = await claudeDrops(env);
+  if (!drops.has(param)) { drops.add(param); await aiSetting(env, "claude_drop", JSON.stringify([...drops])); console.log(`Claude: dropping parameter "${param}" from now on`); }
+  return param;
+}
+function messageParams({ model, system, user, maxTokens = 4000 }, drops = new Set()) {
+  const p = { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] };
+  for (const k of drops) if (CLAUDE_OPTIONAL.has(k) || !["model", "messages", "max_tokens"].includes(k)) delete p[k];
+  return p;
 }
 
 const textOf = msg => (msg?.content || []).filter(b => b.type === "text").map(b => b.text).join("");
 
-async function claudeMessage(env, opts) {
-  const res = await fetch(`${API}/messages`, { method: "POST", headers: headers(env), body: JSON.stringify(messageParams(opts)) });
-  if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 200)}`);
+async function claudeMessage(env, opts, retried = false) {
+  const res = await fetch(`${API}/messages`, { method: "POST", headers: headers(env), body: JSON.stringify(messageParams(opts, await claudeDrops(env))) });
+  if (!res.ok) {
+    const body = (await res.text()).slice(0, 300);
+    // A parameter this model no longer accepts: remember it, and retry once without it.
+    if (res.status === 400 && !retried && await learnClaudeError(env, body)) return claudeMessage(env, opts, true);
+    throw new Error(`Claude API ${res.status}: ${body.slice(0, 200)}`);
+  }
   const msg = await res.json();
   return { text: textOf(msg), usage: msg.usage || {}, stop: msg.stop_reason };
 }
@@ -552,7 +576,7 @@ async function callWorkersAI(env, user) {
   throw lastErr;
 }
 let lastModelUsed = null;
-const _resetAiCache = () => { aiModelCache = null; aiBadCache = null; lastModelUsed = null; };
+const _resetAiCache = () => { aiModelCache = null; aiBadCache = null; lastModelUsed = null; claudeDropCache = null; };
 
 async function callClaude(env, user) {
   const { text } = await claudeMessage(env, { model: env.CLAUDE_MODEL || "claude-haiku-5-5", system: SYSTEM, user, maxTokens: 2000 });
@@ -760,6 +784,9 @@ async function startDaily(env, { scopes: only = null, force = false, reason = nu
   const t = Math.floor(Date.now() / 1000), day = etDay(Date.now());
   let scopes = await eligibleScopes(env, t);
   if (only) scopes = scopes.filter(s => only.includes(s.key));
+  // Runs left 'pending' by an older version (submit failed after they were recorded) would block the day forever.
+  await env.DB.prepare("UPDATE actual_runs SET status='failed', error=COALESCE(error,'Stuck before submit') WHERE status='pending' AND created_at < ?")
+    .bind(t - 3600).run();
   const runs = [];
   for (const s of scopes) {
     const existing = await env.DB.prepare(
@@ -794,10 +821,18 @@ async function startDaily(env, { scopes: only = null, force = false, reason = nu
     return { day, mode: "sync", runs: runs.length };
   }
 
-  const batch = await submitBatch(env, runs.map(r => ({
-    custom_id: `run-${r.id}`,
-    params: messageParams({ model: model(env), system: ACTUAL_SYSTEM, user: r.user, maxTokens: 8000 }),
-  })));
+  const drops = await claudeDrops(env);
+  let batch;
+  try {
+    batch = await submitBatch(env, runs.map(r => ({
+      custom_id: `run-${r.id}`,
+      params: messageParams({ model: model(env), system: ACTUAL_SYSTEM, user: r.user, maxTokens: 8000 }, drops),
+    })));
+  } catch (e) {
+    // Don't leave runs stuck in 'pending': mark them failed (with the reason) so they retry in 3 hours.
+    for (const r of runs) await failRun(env, r.id, `Batch submit failed: ${e.message}`);
+    throw e;
+  }
   await env.DB.batch(runs.map(r => env.DB.prepare("UPDATE actual_runs SET status='submitted', batch_id=? WHERE id=?").bind(batch.id, r.id)));
   return { day, mode: "batch", batch: batch.id, runs: runs.length };
 }
@@ -828,6 +863,7 @@ async function pollBatches(env) {
 }
 
 async function failRun(env, id, msg) {
+  await learnClaudeError(env, msg).catch(() => null); // e.g. "`temperature` is deprecated": the retry won't send it
   await env.DB.prepare("UPDATE actual_runs SET status='failed', error=?, completed_at=? WHERE id=?")
     .bind(String(msg).slice(0, 300), Math.floor(Date.now() / 1000), id).run();
 }
@@ -1641,4 +1677,4 @@ async function calibrationReport(env, raw = false) {
   return raw ? data : json(data);
 }
 
-export { gatherInput, trendData, driftCheck, enrollReferences, _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
+export { claudeMessage as claudeMessageForTest, gatherInput, trendData, driftCheck, enrollReferences, _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
