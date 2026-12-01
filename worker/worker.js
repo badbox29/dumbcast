@@ -1181,11 +1181,16 @@ async function mineForecast(env, keys, t, memo) {
   }
   if (!n) return { key: "mine", kind: "mine", label: "My Feeds", pending: keys.length > 0, empty: keys.length === 0 };
   const b = await baselineFor(env, "world", t, memo);
+  // Custom feeds aren't scored for reasoning; they start from World's Actual IQ so My Feeds reads as a direct
+  // comparison with the world's news (both the baseline and the starting point are World's).
+  const worldActual = await actualSummary(env, "world");
+  const A = worldActual?.iq ?? 100;
   const mean = sum / n;
   all.sort((a, b2) => b2.total - a.total);
   return {
     key: "mine", kind: "mine", label: "My Feeds", updated,
-    raw: Number(mean.toFixed(2)), actual: null, actualIQ: 100, feels: feelsLike(mean, b), feels24: null, trend: 0,
+    raw: Number(mean.toFixed(2)), actual: null, borrowedActual: worldActual ? { from: "world", iq: worldActual.iq, day: worldActual.day } : null,
+    actualIQ: A, feels: feelsLike(mean, b, A), feels24: null, trend: 0,
     // My Feeds is always judged against the World normal, so it's calibrated exactly as far as World is.
     baseline: { from: b.from, calibrating: b.from !== "world", progress: Number(b.progress.toFixed(2)) },
     history: [], outlook: [], ...summarize(all), headlines: all.slice(0, 60),
