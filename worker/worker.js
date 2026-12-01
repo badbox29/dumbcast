@@ -375,6 +375,10 @@ const ANCHORS = [
   ["Local man insists the moon is following his car; police respond", [1, 3, 0, 2, 1]],
   ["Officials say plan to fix delays will be delayed to avoid further delays", [0, 1, 0, 1, 2]],
   ["Influencer says week of drinking only orange juice cured her 'bad vibes'", [1, 2, 1, 2, 1]],
+  // Serious news is never "trivial": deaths, disasters and tragedies score 0 unless the wording itself is bait.
+  ["Award-winning actor dies at 91 after six-decade career", [0, 0, 0, 0, 0]],
+  ["Wildfire forces thousands to evacuate as crews battle flames overnight", [0, 0, 0, 0, 0]],
+  ["Four killed, dozens injured in highway pileup during dense fog", [0, 0, 0, 0, 0]],
 ];
 
 const anchorText = ANCHORS.map(([h, s]) =>
@@ -388,7 +392,7 @@ Score every headline 0–3 on five dimensions:
 - c (clickbait): withholds information to force a click, hype, vague teasers. 0 = informative, 3 = pure bait.
 - a (absurdity): the event itself is bizarre or ridiculous. 0 = ordinary, 3 = cartoonish.
 - o (outrage): written to provoke anger rather than inform — "slams", "destroys", loaded words. 0 = neutral, 3 = rage bait.
-- t (trivial): a trivial matter presented as news. 0 = genuinely newsworthy, 3 = nobody needed this.
+- t (trivial): a trivial matter presented as news. 0 = genuinely newsworthy, 3 = nobody needed this. Deaths, disasters and tragedies are never trivial.
 - x (incoherence): confusing, contradictory, garbled or illogical wording. 0 = clear, 3 = word salad.
 
 Calibration examples:
