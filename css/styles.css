@@ -18,6 +18,17 @@ body::before {
   background: linear-gradient(180deg, var(--sky1) 0%, var(--sky2) 75%);
 }
 .wrap { max-width: 520px; margin: 0 auto; padding: max(12px, env(safe-area-inset-top)) 14px 40px; }
+
+/* Desktop: everything else on the left, headlines in their own column on the right from the top of the page.
+   The headline column stays in view and scrolls on its own. */
+@media (min-width: 1000px) {
+  .wrap { max-width: 1180px; padding-left: 24px; padding-right: 24px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .col-headlines { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; border-radius: var(--r); }
+  .col-headlines > .card { margin-top: 0; }
+  .col-headlines .filters { position: sticky; top: -12px; z-index: 1; margin: 0 -14px; padding: 8px 14px; background: color-mix(in srgb, var(--sky2) 70%, rgba(40,60,100,.9)); backdrop-filter: blur(10px); }
+  .foot { max-width: 480px; }
+}
 button { font: inherit; color: inherit; cursor: pointer; }
 a { color: inherit; }
 
