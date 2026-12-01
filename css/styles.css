@@ -20,14 +20,15 @@ body::before {
 .wrap { max-width: 520px; margin: 0 auto; padding: max(12px, env(safe-area-inset-top)) 14px 40px; }
 
 /* Desktop: everything else on the left, headlines in their own column on the right from the top of the page.
-   The headline column stays in view and scrolls on its own. */
+   The page scrolls as one; the filter row pins to the top while the headlines go by. */
 @media (min-width: 1000px) {
   .wrap { max-width: 1220px; padding-left: 24px; padding-right: 24px; }
   .layout { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 660px); justify-content: center; gap: 28px; align-items: start; }
-  .col-headlines { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; border-radius: var(--r); }
+  /* Full height: the whole page scrolls together (no inner scroll box). */
+  .col-headlines { border-radius: var(--r); }
   .col-headlines > .card { margin-top: 0; }
   /* Pinned filter row: same frosted glass as the card, with a hairline divider instead of a dark band. */
-  .col-headlines .filters { position: sticky; top: -12px; z-index: 1; margin: 0 -14px 4px; padding: 10px 14px 10px;
+  .col-headlines .filters { position: sticky; top: 0; z-index: 1; margin: 0 -14px 4px; padding: 10px 14px 10px;
     /* Opaque so rows don't show through, but the same color the card has where it pins: the top of the sky + 12% white. */
     background: color-mix(in srgb, #fff 12%, color-mix(in srgb, var(--sky1) 95%, var(--sky2)));
     border-bottom: 1px solid var(--glass-b); }
