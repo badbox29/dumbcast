@@ -193,8 +193,8 @@ function showCronWarning() {
   const bad = d && !state.demo && d.cronOk === false;
   box.hidden = !bad;
   if (bad) box.textContent = d.lastCron
-    ? `⚠️ Hourly updates stopped: the Worker's schedule last ran ${ago(d.lastCron)}. In Cloudflare, check the Worker's Cron Trigger (7 * * * *) under Settings → Triggers.`
-    : "⚠️ Hourly updates aren't running: the Worker's schedule has never fired. In Cloudflare, add a Cron Trigger (7 * * * *) under the Worker's Settings → Triggers. Until then, readings and Actual IQ only update when run by hand.";
+    ? `⚠️ The app's schedule last ran ${ago(d.lastCron)}. Check config.`
+    : "⚠️ The app's schedule has never fired. Check config."
 }
 
 // While any area is still waiting for its first reading, check back every 20 s (up to ~5 min).
@@ -216,7 +216,7 @@ function calibrationLabel(r) {
 
 function actualButton(r) {
   if (state.tier === "mine") return el("div", { class: "meta" }, "Actual IQ isn't scored for custom feeds");
-  if (!r.actual) return el("div", { class: "meta" }, state.data?.cronOk === false ? "Actual IQ: waiting on the Worker's hourly schedule (see the notice below)" : "Actual IQ: the daily report arrives after 5 AM Eastern");
+  if (!r.actual) return el("div", { class: "meta" }, state.data?.cronOk === false ? "Actual IQ: waiting on the app's schedule (see the notice above)" : "Actual IQ: the daily report arrives after 5 AM Eastern");
   const a = r.actual;
   return el("button", { class: "actual-btn", onclick: () => openReport(r.key, placeNameFor(r.key)) },
     "Actual IQ ", el("b", {}, String(a.iq)), ` · ${a.n} event${a.n === 1 ? "" : "s"} · ${a.confidenceLabel} confidence ›`);
