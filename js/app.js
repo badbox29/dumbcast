@@ -21,6 +21,8 @@ const DIM = {
 const catPill = (k, score) => el("span", { class: "cat" + (score >= 3 ? " max" : ""), style: `--c:${DIM[k].color}`,
   title: `${DIM[k].n}: ${score} of 3` }, DIM[k].n);
 const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const WIDE = window.matchMedia("(min-width: 1000px)");
+WIDE.addEventListener?.("change", () => { if (state.data) render(); });
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem("dumbcast:" + k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -203,7 +205,10 @@ function render() {
     tile("fm", "Florida Man index", (r.dims.a * 10 / 3).toFixed(1), "Absurdity of events, 0–10", ex.fm),
   );
 
-  fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c), headlinesCard(r));
+  // Headlines live in their own column (#side): beside everything on wide screens, below the forecast on phones.
+  fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c));
+  const side = $("side"), keepScroll = side.scrollTop;
+  fill(side, headlinesCard(r)); side.hidden = false; side.scrollTop = keepScroll;
   showCronWarning();
   $("foot").textContent = [`Updated ${ago(r.updated)}`, state.data.scoredBy ? `scored by ${state.data.scoredBy}` : "", r.hadProblem ? "some sources didn't respond" : ""].filter(Boolean).join(" · ");
 }
@@ -253,6 +258,7 @@ function actualButton(r) {
 const placeNameFor = k => k === "world" ? "World" : k === "us" ? "United States" : STATES[k.slice(3)] || k;
 
 function hero0(place, text) {
+  const side = $("side"); if (side) { side.hidden = true; side.replaceChildren(); }
   sky(100);
   return el("div", {}, el("section", { class: "hero" }, el("div", { class: "place" }, place), el("div", { class: "big" }, "—")), el("div", { class: "card empty" }, text));
 }
@@ -335,7 +341,8 @@ function headlinesCard(r) {
   let list = (r.headlines || []).slice();
   if (state.filter !== "all") list = list.filter(h => h[state.filter] >= 2);
   list.sort((a, b) => state.sort === "dumb" ? b.total - a.total : a.total - b.total);
-  const shown = state.showAll ? list : list.slice(0, 8);
+  const fold = WIDE.matches ? 15 : 8; // more fit beside the forecast on desktop
+  const shown = state.showAll ? list : list.slice(0, fold);
   const chip = (k, ...label) => el("button", { class: "pill" + (state.filter === k ? " on" : ""), onclick: () => { state.filter = k; state.showAll = false; render(); } }, ...label);
   const filters = el("div", { class: "filters" },
     el("button", { class: "pill sort", title: "Change sort order", onclick: () => { state.sort = state.sort === "dumb" ? "smart" : "dumb"; render(); } }, state.sort === "dumb" ? "Dumbest first ⇅" : "Smartest first ⇅"),
@@ -353,7 +360,7 @@ function headlinesCard(r) {
   const title = state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
   return el("div", { class: "card" }, h3q(`${title} · ${list.length}`, "headlines"), filters,
     items.length ? items : el("div", { class: "empty" }, "Nothing matches that filter. A rare clear sky."),
-    list.length > 8 ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
+    list.length > fold ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
 }
 
 // ---------------- Actual IQ report ----------------
