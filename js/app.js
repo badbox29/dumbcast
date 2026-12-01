@@ -351,13 +351,17 @@ function headlinesCard(r) {
     const href = safeHref(h.link);
     const badges = Object.keys(DIM).filter(k => h[k] >= 2).sort((a, b) => h[b] - h[a]).map(k => catPill(k, h[k]));
     const src = [h.source, ago(h.published), h.dupes ? `+${h.dupes} source${h.dupes > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
-    return el("div", { class: "hl" },
+    // Low scores (0–2) are drawn quietly so the eye lands on the dumb ones. The whole row is the link.
+    const quiet = h.total <= 2;
+    return el(href ? "a" : "div", { class: "hl" + (quiet ? " quiet" : ""), ...(href ? { href, target: "_blank", rel: "noopener noreferrer" } : {}) },
       el("div", { class: "stripe", style: `background:${scoreColor(h.total)}` }),
-      el("div", {}, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, h.title) : el("span", {}, h.title),
+      el("div", {}, el("div", { class: "t" }, h.title),
         el("div", { class: "src" }, src), badges.length ? el("div", { class: "badges" }, ...badges) : null),
-      el("div", { class: "score", style: `background:${scoreColor(h.total)}`, title: "Dumbness 0–15" }, h.total));
+      el("div", { class: "score", style: `--s:${scoreColor(h.total)}`, title: `Dumbness ${h.total} of 15` }, h.total));
   });
-  const title = state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
+  // On a sober day "dumbest" undersells it: say so when nothing in view scores above 2.
+  const calm = state.filter === "all" && list.length && list.every(h => h.total <= 2);
+  const title = calm ? "Today's headlines · remarkably sensible" : state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
   return el("div", { class: "card" }, h3q(`${title} · ${list.length}`, "headlines"), filters,
     items.length ? items : el("div", { class: "empty" }, "Nothing matches that filter. A rare clear sky."),
     list.length > fold ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
