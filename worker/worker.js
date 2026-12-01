@@ -1469,7 +1469,9 @@ async function forecast(url, env, ctx) {
     if (claim?.meta?.changes === 1) ctx.waitUntil(runScope(env, k).catch(e => console.error("first run failed", k, e.message)));
   }
   const lastCron = await cronHeartbeat(env);
-  const out = { now: t, lastCron, cronOk: cronOk(lastCron), scopes };
+  // Generic on purpose: say whether AI or keyword rules scored the headlines, not which service or model.
+  const scoredBy = scorerName(env) === "heuristic" ? "heuristics" : "AI";
+  const out = { now: t, lastCron, cronOk: cronOk(lastCron), scoredBy, scopes };
   if (url.searchParams.has("mine")) out.mine = await mineForecast(env, mine, t, memo);
   return json(out);
 }
