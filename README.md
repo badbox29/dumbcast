@@ -176,6 +176,9 @@ roughly $0.06 per area per day.
   state is free and isn't counted.
 - **Global caps:** `MAX_SCOPES` and `FETCH_BUDGET`. States are a fixed list of 51, so nobody can
   invent new places to bill you for.
+- **Minimal public surface:** the open health check only confirms it's a DumbCast Worker; errors that
+  aren't the user's fault return a generic message (details go to the Worker logs); the app doesn't show which
+  models or services run the backend. Use `/api/admin/status` for that.
 - **Admin routes** (`/api/admin/*`) need `Authorization: Bearer ADMIN_TOKEN` and are meant for
   curl, so they don't check Origin.
 - **Custom feed URLs are SSRF-checked:** only http(s) on standard ports. IP literals and private
@@ -194,7 +197,7 @@ roughly $0.06 per area per day.
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/`, `/ping`, `/api/health` | Health check (open CORS, no auth) |
+| `GET` | `/`, `/ping`, `/api/health` | Health check (open CORS, no auth). Returns only `{ok, app}` |
 | `GET` | `/api/forecast?scopes=us,st:GA&mine=feed:…` | Feels like + Actual IQ summary + headlines per area |
 | `POST` | `/api/scopes` | Register a state (`{"kind":"state","state":"GA"}`) or feed (`{"kind":"feed","url":"…"}`) |
 | `GET` | `/api/report?scope=st:GA[&day=YYYY-MM-DD]` | Full Actual IQ report |
@@ -202,6 +205,7 @@ roughly $0.06 per area per day.
 | `GET` | `/api/calibration` | Headline-scorer drift + Haiku-vs-Sonnet audits |
 | `POST` | `/api/admin/run` | Fetch + score headlines now (admin) |
 | `POST` | `/api/admin/actual` | `{}` start today's Actual IQ, `{"action":"poll"}`, `{"action":"audit"}`, `{"action":"drift"}` (re-score the reference days now), or `{"force":true,"scopes":["us"],"reason":"…"}` to re-run (admin) |
+| `GET` | `/api/admin/status` | Schedule heartbeat, scorer and chosen model, Actual IQ mode, areas with recent problems (admin) |
 | `GET` | `/api/admin/usage` | Tokens and estimated cost, last 30 days (admin) |
 | `GET` | `/api/admin/calibration` | Same as `/api/calibration`, for curl (admin) |
 | — | Cron `7 * * * *` | Hourly pipeline + daily Actual IQ + weekly audit |
