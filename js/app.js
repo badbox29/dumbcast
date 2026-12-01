@@ -339,14 +339,16 @@ function compareCard(c) {
 
 function headlinesCard(r) {
   let list = (r.headlines || []).slice();
-  if (state.filter !== "all") list = list.filter(h => h[state.filter] >= 2);
+  const tagged = h => Object.keys(DIM).some(k => h[k] >= 2);
+  if (state.filter === "news") list = list.filter(h => !tagged(h)); // "Just the news": nothing tagged as any kind of dumb
+  else if (state.filter !== "all") list = list.filter(h => h[state.filter] >= 2);
   list.sort((a, b) => state.sort === "dumb" ? b.total - a.total : a.total - b.total);
   const fold = WIDE.matches ? 15 : 8; // more fit beside the forecast on desktop
   const shown = state.showAll ? list : list.slice(0, fold);
   const chip = (k, ...label) => el("button", { class: "pill" + (state.filter === k ? " on" : ""), onclick: () => { state.filter = k; state.showAll = false; render(); } }, ...label);
   const filters = el("div", { class: "filters" },
     el("button", { class: "pill sort", title: "Change sort order", onclick: () => { state.sort = state.sort === "dumb" ? "smart" : "dumb"; render(); } }, state.sort === "dumb" ? "Dumbest first ⇅" : "Smartest first ⇅"),
-    chip("all", "All"), ...Object.entries(DIM).map(([k, v]) => chip(k, el("span", { class: "dot", style: `--c:${v.color}` }), v.n)));
+    chip("all", "All"), chip("news", el("span", { class: "dot", style: "--c:#8fe3b0" }), "Just the news"), ...Object.entries(DIM).map(([k, v]) => chip(k, el("span", { class: "dot", style: `--c:${v.color}` }), v.n)));
   const items = shown.map(h => {
     const href = safeHref(h.link);
     const badges = Object.keys(DIM).filter(k => h[k] >= 2).sort((a, b) => h[b] - h[a]).map(k => catPill(k, h[k]));
@@ -361,9 +363,9 @@ function headlinesCard(r) {
   });
   // On a sober day "dumbest" undersells it: say so when nothing in view scores above 2.
   const calm = state.filter === "all" && list.length && list.every(h => h.total <= 2);
-  const title = calm ? "Today's headlines · remarkably sensible" : state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
+  const title = state.filter === "news" ? "Just the news" : calm ? "Today's headlines · remarkably sensible" : state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
   return el("div", { class: "card" }, h3q(`${title} · ${list.length}`, "headlines"), filters,
-    items.length ? items : el("div", { class: "empty" }, "Nothing matches that filter. A rare clear sky."),
+    items.length ? items : el("div", { class: "empty" }, state.filter === "news" ? "Not one headline made it through clean. Impressive, in its way." : "Nothing matches that filter. A rare clear sky."),
     list.length > fold ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
 }
 
@@ -500,7 +502,7 @@ const GUIDE = [
   ["chart", "Last 24 hours", `<p>Feels like for each hourly reading over the past day. The dashed line is 100. Peaks are hours when the headlines got dumber than usual.</p>`],
   ["outlook", "5-day outlook", `<p>Not a prediction of events: it's the average Feels like for each weekday over the last 4 weeks. Mondays and election weeks tend to have their own character. It needs about a week of history before it fills in.</p>`],
   ["compare", "Compared to here", `<p>The other tabs' Feels like next to this one. "6 pts dumber" means that tab's headlines currently feel 6 IQ points dumber than this one's.</p>`],
-  ["headlines", "Headlines", `<p>The headlines behind the current reading, linked to the original stories. The number on the right is the headline's dumbness score, 0–15 (the five 0–3 scores added up):</p><div class="swatches"><span style="background:#7cc4ff">0–2</span><span style="background:#8fe3b0">3–5</span><span style="background:#ffe27a">6–8</span><span style="background:#ffad5c">9–11</span><span style="background:#ff6b6b">12–15</span></div><p>Colored tags show which kinds of dumb a headline scored 2 or more (of 3) on: <span class="cat" style="--c:#ff7ad9">Clickbait</span> <span class="cat" style="--c:#4fe3f0">Absurd</span> <span class="cat" style="--c:#ff6b5e">Outrage</span> <span class="cat" style="--c:#ffd166">Trivial</span> <span class="cat" style="--c:#b39dff">Incoherent</span>. A headline can carry several, and a bolder tag means it maxed out that category (3 of 3). Use the filter pills to show only one kind, and the dashed button to flip between dumbest-first and smartest-first. "+2 sources" means other outlets ran the same story.</p>`],
+  ["headlines", "Headlines", `<p>The headlines behind the current reading, linked to the original stories. The number on the right is the headline's dumbness score, 0–15 (the five 0–3 scores added up):</p><div class="swatches"><span style="background:#7cc4ff">0–2</span><span style="background:#8fe3b0">3–5</span><span style="background:#ffe27a">6–8</span><span style="background:#ffad5c">9–11</span><span style="background:#ff6b6b">12–15</span></div><p>Colored tags show which kinds of dumb a headline scored 2 or more (of 3) on: <span class="cat" style="--c:#ff7ad9">Clickbait</span> <span class="cat" style="--c:#4fe3f0">Absurd</span> <span class="cat" style="--c:#ff6b5e">Outrage</span> <span class="cat" style="--c:#ffd166">Trivial</span> <span class="cat" style="--c:#b39dff">Incoherent</span>. A headline can carry several, and a bolder tag means it maxed out that category (3 of 3). Use the filter pills to show only one kind, or <b>Just the news</b> to hide everything tagged, and the dashed button to flip between dumbest-first and smartest-first. "+2 sources" means other outlets ran the same story.</p>`],
   ["report", "The Actual IQ report and trend", `<p><b>Biggest contributors</b> carry the most weight in the day's score (weight = importance × confidence). <b>Pulling up / dragging down</b> shows how many IQ points each event moved the day. Events without an identifiable decision-maker (storms, sports, accidents) or with thin reporting are <b>set aside</b> and listed with the reason.</p><p>The <b>trend chart</b> shows daily Actual IQ with a 7-day trend line. A ⚙ marks a change in the model, prompt or formula: scores on either side aren't strictly comparable. The note under the chart reports the latest check of whether the measuring itself has drifted.</p>`],
   ["sources", "Where the news comes from", `<p>National: NPR, CBS News, Fox News, PBS NewsHour and The Hill. States: that state's statehouse newsroom plus news search. World: BBC and NPR World. Google News is added when it responds, but it's left out of Actual IQ to keep that input steady.</p>`],
 ];
