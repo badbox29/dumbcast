@@ -215,7 +215,14 @@ function calibrationLabel(r) {
 }
 
 function actualButton(r) {
-  if (state.tier === "mine") return el("div", { class: "meta" }, "Actual IQ isn't scored for custom feeds");
+  if (state.tier === "mine") {
+    // My Feeds borrows World's Actual IQ as its starting point; tapping opens World's report.
+    const w = r.borrowedActual;
+    return w
+      ? el("button", { class: "actual-btn", title: "Custom feeds aren't scored for reasoning, so My Feeds starts from World's Actual IQ", onclick: () => openReport("world", "World") },
+          "Starting from World's Actual IQ ", el("b", {}, String(w.iq)), " ›")
+      : el("div", { class: "meta" }, "Starts from 100 until World's first Actual IQ arrives");
+  }
   if (!r.actual) return el("div", { class: "meta" }, state.data?.cronOk === false ? "Actual IQ: waiting on the app's schedule (see the notice above)" : "Actual IQ: the daily report arrives after 5 AM Eastern");
   const a = r.actual;
   return el("button", { class: "actual-btn", onclick: () => openReport(r.key, placeNameFor(r.key)) },
@@ -451,7 +458,7 @@ function renderTrend(key, T) {
 
 // ---------------- "How to read this" guide ----------------
 const GUIDE = [
-  ["tabs", "World, National, State, My Feeds", `<p>Each tab is a separate forecast. <b>World</b> and <b>National</b> are the same for everyone. <b>State</b> follows the location selected at the top (add more in ⚙︎). <b>My Feeds</b> scores the RSS feeds you added yourself.</p>`],
+  ["tabs", "World, National, State, My Feeds", `<p>Each tab is a separate forecast. <b>World</b> and <b>National</b> are the same for everyone. <b>State</b> follows the location selected at the top (add more in ⚙︎). <b>My Feeds</b> scores the RSS feeds you added yourself. Custom feeds aren't scored for reasoning, so My Feeds is measured against World: World's normal, starting from World's Actual IQ. If World's Actual IQ is 96 and My Feeds feels like 84, your feeds read 12 points dumber than the world's news.</p>`],
   ["feels", "Feels like (the big number)", `<p>How dumb the <i>headlines</i> sound right now, compared with this area's normal over the last 14 days. It starts from the Actual IQ and moves 15 points for every standard deviation of extra (or less) headline dumbness, the way a weather "feels like" starts from the real temperature.</p><p>Every hour, each of the ~30 newest headlines is scored 0–3 on <b>clickbait</b>, <b>absurdity</b>, <b>outrage</b>, <b>triviality</b> and <b>incoherence</b>. "24h avg" is the day's average; the arrow shows the change over the last 3 hours.</p>`],
   ["actual", "Actual IQ", `<p>Once a day, Claude reads the last 24 hours of news for this area, groups it into events, and scores the <i>reasoning and decision-making</i> in each one: logic, evidence, decision quality, humility and critical thinking. The result is an index from 70 to 120 where 100 is ordinary competent reasoning. It's a fixed scale, so it can rise or fall over months.</p><p>Tap the Actual IQ pill for the full report: every event, its scores, sources, what pulled the day up or down, and the trend chart. It scores reasoning in the news, never anyone's intelligence, and uses the same rubric for every party and group. It's satire with a methodology.</p>`],
   ["calibrating", "Calibrating", `<p>A new area needs about 3 days of hourly readings to learn its own normal. Until then the chip shows progress, Feels like stays close to the Actual IQ, and it may borrow the national or World normal.</p>`],
@@ -653,7 +660,9 @@ const Demo = (() => {
       const scopes = {};
       for (const k of keys) scopes[k] = scope(k, k, k.split(":")[0], k === "world" ? 0.15 : k === "us" ? 0.35 : 0.6);
       const feeds = (q.get("mine") || "").split(",").filter(Boolean);
-      const mine = feeds.length ? { ...scope("mine:" + feeds.join(), "My Feeds", "mine", 0.4), history: [], outlook: [], feels24: null } : { empty: true };
+      const wIQ = scopes.world?.actual?.iq;
+      const mine = feeds.length ? { ...scope("mine:" + feeds.join(), "My Feeds", "mine", 0.4), history: [], outlook: [], feels24: null,
+        borrowedActual: wIQ ? { from: "world", iq: wIQ } : null } : { empty: true };
       return { now: Date.now() / 1000, scoredBy: "sample data", scopes, mine };
     }
     throw new Error("Not available in demo");
