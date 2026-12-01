@@ -9,13 +9,17 @@
 const STATES = {AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"District of Columbia",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Michigan",MN:"Minnesota",MS:"Mississippi",MO:"Missouri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",NJ:"New Jersey",NM:"New Mexico",NY:"New York",NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",OR:"Oregon",PA:"Pennsylvania",RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"};
 const DIMS5 = { L: ["Logical coherence", .25], F: ["Evidence & facts", .25], D: ["Decision quality", .20], H: ["Intellectual humility", .15], C: ["Critical thinking", .15] };
 const MAX_LOCS = 8, MAX_FEEDS = 10;
+// The five kinds of dumb. `color` drives the category pills on headlines and the dots on the filter buttons.
 const DIM = {
-  c: { e: "🤡", n: "Clickbait", wind: "Gusting clickbait off the headline desk" },
-  a: { e: "🌪️", n: "Absurd", wind: "Bizarre crosswinds out of Florida" },
-  o: { e: "😡", n: "Outrage", wind: "Outrage gusts off the opinion pages" },
-  t: { e: "🥱", n: "Trivial", wind: "Light trivia drifting in from social media" },
-  x: { e: "🌀", n: "Incoherent", wind: "Swirling word salad, direction unclear" },
+  c: { e: "🤡", n: "Clickbait", color: "#ff7ad9", wind: "Gusting clickbait off the headline desk" },
+  a: { e: "🌪️", n: "Absurd", color: "#4fe3f0", wind: "Bizarre crosswinds out of Florida" },
+  o: { e: "😡", n: "Outrage", color: "#ff6b5e", wind: "Outrage gusts off the opinion pages" },
+  t: { e: "🥱", n: "Trivial", color: "#ffd166", wind: "Light trivia drifting in from social media" },
+  x: { e: "🌀", n: "Incoherent", color: "#b39dff", wind: "Swirling word salad, direction unclear" },
 };
+// A headline gets a pill for every category it scored 2+ (of 3) on; a 3 gets the stronger "max" style.
+const catPill = (k, score) => el("span", { class: "cat" + (score >= 3 ? " max" : ""), style: `--c:${DIM[k].color}`,
+  title: `${DIM[k].n}: ${score} of 3` }, DIM[k].n);
 const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
 const store = {
@@ -51,15 +55,29 @@ const safeHref = u => { try { const x = new URL(u); return /^https?:$/.test(x.pr
 const ago = ts => { if (!ts) return ""; const s = Date.now() / 1000 - ts; if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + "m ago"; if (s < 86400) return Math.round(s / 3600) + "h ago"; return Math.round(s / 86400) + "d ago"; };
 const scoreColor = t => t <= 2 ? "#7cc4ff" : t <= 5 ? "#8fe3b0" : t <= 8 ? "#ffe27a" : t <= 11 ? "#ffad5c" : "#ff6b6b";
 
+// Condition levels for a Feels like score: [emoji, label, advice, key]. The key tags the page
+// (<html data-condition="watch">) and picks the level's artwork, if there is one.
 function condition(f) {
-  if (f >= 115) return ["🧠", "Brilliantly clear", "Rare conditions. Enjoy them while they last."];
-  if (f >= 105) return ["☀️", "Mostly lucid", "Pleasant thinking weather. Light sense in the forecast."];
-  if (f >= 95)  return ["⛅", "Seasonal normal", "Typical levels of nonsense for this time of year."];
-  if (f >= 85)  return ["🌧️", "Scattered nonsense", "Keep a skeptic handy if you're heading online."];
-  if (f >= 75)  return ["⛈️", "Stupidity Watch", "Conditions are favorable for hot takes. Limit exposure to comment sections."];
-  if (f >= 65)  return ["🌪️", "Stupidity Warning", "Dangerous levels of dumb observed. Shelter away from cable news."];
-  return ["☄️", "Extreme Stupidity Emergency", "Do not attempt to reason with anyone today."];
+  if (f >= 115) return ["🧠", "Brilliantly clear", "Rare conditions. Enjoy them while they last.", "clear"];
+  if (f >= 105) return ["☀️", "Mostly lucid", "Pleasant thinking weather. Light sense in the forecast.", "lucid"];
+  if (f >= 95)  return ["⛅", "Seasonal normal", "Typical levels of nonsense for this time of year.", "normal"];
+  if (f >= 85)  return ["🌧️", "Scattered nonsense", "Keep a skeptic handy if you're heading online.", "scattered"];
+  if (f >= 75)  return ["⛈️", "Stupidity Watch", "Conditions are favorable for hot takes. Limit exposure to comment sections.", "watch"];
+  if (f >= 65)  return ["🌪️", "Stupidity Warning", "Dangerous levels of dumb observed. Shelter away from cable news.", "warning"];
+  return ["☄️", "Extreme Stupidity Emergency", "Do not attempt to reason with anyone today.", "emergency"];
 }
+// Artwork per condition. Levels without art fall back to their emoji. Add a file to img/ and a line here.
+// Off until the full set of seven is drawn. To turn on, uncomment the lines and add the files to img/.
+const CONDITION_ART = {
+  // clear: "img/clear.png",
+  // lucid: "img/lucid.png",
+  // normal: "img/normal.png",
+  // scattered: "img/scattered.png",
+  // watch: "img/watch.png",
+  // warning: "img/warning.png",
+  // emergency: "img/emergency.png",
+};
+
 function sky(f) {
   const stops = [[60,"#5a2e2e","#1e0f12"],[72,"#6b4a3a","#231a20"],[82,"#5b6475","#23293a"],[92,"#4f6f99","#1f3152"],[102,"#3a6fb5","#1c3561"],[115,"#47a0f0","#1d4f99"],[145,"#5fc0ff","#2a6dc4"]];
   const s = stops.find(x => f <= x[0]) || stops[stops.length - 1];
@@ -155,12 +173,16 @@ function render() {
   if (r.missing) return main.replaceChildren(hero0(placeName, "Re-registering this place…"));
 
   sky(r.feels);
-  const [icon, cond, advice] = condition(r.feels);
+  const [icon, cond, advice, condKey] = condition(r.feels);
+  document.documentElement.dataset.condition = condKey;
+  const art = CONDITION_ART[condKey];
   const trend = r.trend > 0 ? `↑${r.trend} in 3h` : r.trend < 0 ? `↓${-r.trend} in 3h (dumbening)` : "steady";
   const heroEl = el("section", { class: "hero" },
     el("div", { class: "place" }, placeName),
     el("div", { class: "sub" }, state.tier === "world" ? "Global headlines" : state.tier === "mine" ? `${state.feeds.length} feed${state.feeds.length === 1 ? "" : "s"}` : c.L.label),
-    el("div", { class: "big" }, String(r.feels), el("small", {}, "Feels like")),
+    el("div", { class: "hero-main" + (art ? " has-art" : "") },
+      art ? el("img", { class: "cond-art", src: art, alt: cond, onerror: e => { e.target.remove(); } }) : null, // missing file: just no art
+      el("div", { class: "big" }, String(r.feels), el("small", {}, "Feels like"))),
     el("div", { class: "cond" }, `${icon} ${cond}`),
     actualButton(r),
     el("div", { class: "meta" }, `${r.feels24 != null ? "24h avg feels like " + r.feels24 + " · " : ""}${trend}`),
@@ -314,18 +336,18 @@ function headlinesCard(r) {
   if (state.filter !== "all") list = list.filter(h => h[state.filter] >= 2);
   list.sort((a, b) => state.sort === "dumb" ? b.total - a.total : a.total - b.total);
   const shown = state.showAll ? list : list.slice(0, 8);
-  const chip = (k, label) => el("button", { class: "pill" + (state.filter === k ? " on" : ""), onclick: () => { state.filter = k; state.showAll = false; render(); } }, label);
+  const chip = (k, ...label) => el("button", { class: "pill" + (state.filter === k ? " on" : ""), onclick: () => { state.filter = k; state.showAll = false; render(); } }, ...label);
   const filters = el("div", { class: "filters" },
     el("button", { class: "pill sort", title: "Change sort order", onclick: () => { state.sort = state.sort === "dumb" ? "smart" : "dumb"; render(); } }, state.sort === "dumb" ? "Dumbest first ⇅" : "Smartest first ⇅"),
-    chip("all", "All"), ...Object.entries(DIM).map(([k, v]) => chip(k, `${v.e} ${v.n}`)));
+    chip("all", "All"), ...Object.entries(DIM).map(([k, v]) => chip(k, el("span", { class: "dot", style: `--c:${v.color}` }), v.n)));
   const items = shown.map(h => {
     const href = safeHref(h.link);
-    const badges = Object.entries(DIM).filter(([k]) => h[k] >= 2).map(([, v]) => v.e).join(" ");
+    const badges = Object.keys(DIM).filter(k => h[k] >= 2).sort((a, b) => h[b] - h[a]).map(k => catPill(k, h[k]));
     const src = [h.source, ago(h.published), h.dupes ? `+${h.dupes} source${h.dupes > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
     return el("div", { class: "hl" },
       el("div", { class: "stripe", style: `background:${scoreColor(h.total)}` }),
       el("div", {}, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, h.title) : el("span", {}, h.title),
-        el("div", { class: "src" }, src), badges ? el("div", { class: "badges" }, badges) : null),
+        el("div", { class: "src" }, src), badges.length ? el("div", { class: "badges" }, ...badges) : null),
       el("div", { class: "score", style: `background:${scoreColor(h.total)}`, title: "Dumbness 0–15" }, h.total));
   });
   const title = state.sort === "dumb" ? "Today's dumbest headlines" : "Today's smartest headlines";
@@ -467,7 +489,7 @@ const GUIDE = [
   ["chart", "Last 24 hours", `<p>Feels like for each hourly reading over the past day. The dashed line is 100. Peaks are hours when the headlines got dumber than usual.</p>`],
   ["outlook", "5-day outlook", `<p>Not a prediction of events: it's the average Feels like for each weekday over the last 4 weeks. Mondays and election weeks tend to have their own character. It needs about a week of history before it fills in.</p>`],
   ["compare", "Compared to here", `<p>The other tabs' Feels like next to this one. "6 pts dumber" means that tab's headlines currently feel 6 IQ points dumber than this one's.</p>`],
-  ["headlines", "Headlines", `<p>The headlines behind the current reading, linked to the original stories. The number on the right is the headline's dumbness score, 0–15 (the five 0–3 scores added up):</p><div class="swatches"><span style="background:#7cc4ff">0–2</span><span style="background:#8fe3b0">3–5</span><span style="background:#ffe27a">6–8</span><span style="background:#ffad5c">9–11</span><span style="background:#ff6b6b">12–15</span></div><p>Badges show which kinds of dumb scored 2 or more: 🤡 clickbait, 🌪️ absurd, 😡 outrage, 🥱 trivial, 🌀 incoherent. Use the filter pills to show only one kind, and the dashed button to flip between dumbest-first and smartest-first. "+2 sources" means other outlets ran the same story.</p>`],
+  ["headlines", "Headlines", `<p>The headlines behind the current reading, linked to the original stories. The number on the right is the headline's dumbness score, 0–15 (the five 0–3 scores added up):</p><div class="swatches"><span style="background:#7cc4ff">0–2</span><span style="background:#8fe3b0">3–5</span><span style="background:#ffe27a">6–8</span><span style="background:#ffad5c">9–11</span><span style="background:#ff6b6b">12–15</span></div><p>Colored tags show which kinds of dumb a headline scored 2 or more (of 3) on: <span class="cat" style="--c:#ff7ad9">Clickbait</span> <span class="cat" style="--c:#4fe3f0">Absurd</span> <span class="cat" style="--c:#ff6b5e">Outrage</span> <span class="cat" style="--c:#ffd166">Trivial</span> <span class="cat" style="--c:#b39dff">Incoherent</span>. A headline can carry several, and a bolder tag means it maxed out that category (3 of 3). Use the filter pills to show only one kind, and the dashed button to flip between dumbest-first and smartest-first. "+2 sources" means other outlets ran the same story.</p>`],
   ["report", "The Actual IQ report and trend", `<p><b>Biggest contributors</b> carry the most weight in the day's score (weight = importance × confidence). <b>Pulling up / dragging down</b> shows how many IQ points each event moved the day. Events without an identifiable decision-maker (storms, sports, accidents) or with thin reporting are <b>set aside</b> and listed with the reason.</p><p>The <b>trend chart</b> shows daily Actual IQ with a 7-day trend line. A ⚙ marks a change in the model, prompt or formula: scores on either side aren't strictly comparable. The note under the chart reports the latest check of whether the measuring itself has drifted.</p>`],
   ["sources", "Where the news comes from", `<p>National: NPR, CBS News, Fox News, PBS NewsHour and The Hill. States: that state's statehouse newsroom plus news search. World: BBC and NPR World. Google News is added when it responds, but it's left out of Actual IQ to keep that input steady.</p>`],
 ];
@@ -582,6 +604,7 @@ const Demo = (() => {
     });
     const mean = headlines.reduce((s, h) => s + h.total, 0) / headlines.length;
     let feels = Math.max(55, Math.min(145, Math.round(100 - 15 * (mean - 3) / 1.2)));
+    const previewFeels = { "#clear": 118, "#lucid": 108, "#normal": 100, "#scattered": 89, "#watch": 79, "#warning": 69, "#emergency": 60 }[location.hash];
     const history = Array.from({ length: 24 }, (_, i) => ({ ts: t - (23 - i) * 3600, feels: Math.round(feels + 10 * Math.sin(i / 3 + bias * 5) + (rand() - .5) * 6) }));
     history[23].feels = feels;
     const n = headlines.length, avg = k => headlines.reduce((s, h) => s + h[k], 0) / n;
@@ -590,6 +613,10 @@ const Demo = (() => {
       const shift = actualIQ - 100;
       history.forEach(h => h.feels += shift);
       feels += shift;
+    }
+    if (previewFeels && kind !== "mine") { // demo-only: #watch etc. shows a given condition level
+      const d = previewFeels + (key === "world" ? 3 : key === "us" ? 0 : -2) - feels;
+      history.forEach(h => h.feels += d); feels += d;
     }
     return {
       key, kind, label, updated: t - 600, raw: +mean.toFixed(2), feels,
@@ -789,6 +816,8 @@ $("saveWorker").onclick = async () => {
   await detect(); await refresh(); renderSheet();
 };
 fillCountries();
+// Demo only: #watch, #warning, etc. switch the previewed condition level without a reload.
+window.addEventListener("hashchange", () => { if (state.demo) refresh(); });
 $("closeReport").onclick = () => openSheetEl("report", false);
 $("closeGuide").onclick = () => openSheetEl("guide", false);
 $("guideBg").onclick = () => openSheetEl("guide", false);
