@@ -28,9 +28,9 @@ body::before {
   .col-headlines > .card { margin-top: 0; }
   /* Pinned filter row: same frosted glass as the card, with a hairline divider instead of a dark band. */
   .col-headlines .filters { position: sticky; top: -12px; z-index: 1; margin: 0 -14px 4px; padding: 10px 14px 10px;
-    background: color-mix(in srgb, var(--sky2) 88%, var(--sky1)); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-    box-shadow: 0 6px 12px -8px rgba(0,0,0,.35);
-    border-bottom: 1px solid rgba(255,255,255,.1); }
+    /* Opaque so rows don't show through, but the same color the card has where it pins: the top of the sky + 12% white. */
+    background: color-mix(in srgb, #fff 12%, color-mix(in srgb, var(--sky1) 95%, var(--sky2)));
+    border-bottom: 1px solid var(--glass-b); }
   .foot { max-width: 480px; }
 }
 button { font: inherit; color: inherit; cursor: pointer; }
