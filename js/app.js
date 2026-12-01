@@ -148,8 +148,8 @@ function render() {
   if (state.tier === "mine" && (!r || r.empty)) return main.replaceChildren(hero0(placeName, "Add your own RSS feeds in ⚙︎ to get a personal news-diet forecast."));
   if (!r || r.pending) {
     schedulePendingRefresh();
-    return main.replaceChildren(hero0(placeName, r?.lastError
-      ? `The first reading failed: ${r.lastError}. The Worker retries every hour; this page will update on its own.`
+    return main.replaceChildren(hero0(placeName, r?.hadProblem
+      ? "The first reading hit a problem. It will be retried automatically; this page will update on its own."
       : "Taking the first reading… this usually takes under a minute. This page will update on its own."));
   }
   if (r.missing) return main.replaceChildren(hero0(placeName, "Re-registering this place…"));
@@ -183,7 +183,7 @@ function render() {
 
   fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c), headlinesCard(r));
   showCronWarning();
-  $("foot").textContent = `Updated ${ago(r.updated)} · scored by ${state.data.scorer}${r.lastError ? " · last run had problems: " + r.lastError : ""}`;
+  $("foot").textContent = `Updated ${ago(r.updated)}${r.hadProblem ? " · some sources didn't respond" : ""}`;
 }
 
 // If the Worker's Cron Trigger is missing or failing, nothing updates on its own. Say so plainly.
@@ -380,7 +380,7 @@ function renderReport(R) {
     el("h4", {}, "How this is calculated"),
     el("p", {}, "Each news event with an identifiable decision-maker is scored 0–100 on logical coherence (25%), evidence (25%), decision quality (20%), intellectual humility (15%) and critical thinking (15%). Dimensions the reporting can't support are marked n/a and their weight is spread over the rest. Events are weighted by ln(1 + impact) × confidence; anything under 40% confidence is set aside. The weighted average is the DICS, and Actual IQ = 70 + DICS ÷ 2, so 60 → 100."),
     el("p", {}, "This scores reasoning reflected in the news, never people's intelligence, and applies the same rubric to every party, group and institution. It's satire with a methodology, built from headlines and snippets rather than full articles."),
-    el("div", { class: "hint" }, `${R.method.model} · prompt ${R.method.promptVersion} · mapping ${R.method.mappingVersion} · ${R.method.items} headlines in`));
+    el("div", { class: "hint" }, `Scored by ${String(R.method.model || "").replace(/^claude-(\w)/, (m, c) => "Claude " + c.toUpperCase()).replace(/-(\d+)-(\d+)$/, " $1.$2")} · prompt ${R.method.promptVersion} · formula ${R.method.mappingVersion} · ${R.method.items} headlines in`));
 }
 
 // ---------------- Actual IQ trend ----------------
@@ -672,7 +672,7 @@ $("fWorker").value = store.get("workerUrl", "");
 $("testWorker").onclick = async () => {
   const m = $("workerMsg"); m.className = "msg"; m.textContent = "Testing…";
   const r = await testWorker($("fWorker").value.trim());
-  if (r.ok) { m.className = "msg ok"; m.textContent = `Connected. Feels-like scorer: ${r.info.scorer}; Actual IQ: ${r.info.actual}. Saving will also check that this site is in the Worker's ALLOWED_ORIGINS.`; }
+  if (r.ok) { m.className = "msg ok"; m.textContent = "Connected. Save to use it (Save also checks that this site is allowed)."; }
   else m.textContent = r.error;
 };
 // ---------------- move setup between devices ----------------
