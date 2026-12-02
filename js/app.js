@@ -711,7 +711,34 @@ const Demo = (() => {
 })();
 
 // ---------------- boot ----------------
-$("tiers").addEventListener("click", e => { const t = e.target.closest("button")?.dataset.t; if (t) { state.tier = t; store.set("tier", t); state.filter = "all"; state.showAll = false; render(); } });
+function selectTier(t, slide) {
+  state.tier = t; store.set("tier", t); state.filter = "all"; state.showAll = false; render();
+  if (slide) for (const m of [$("main"), $("side")]) { m.classList.remove("slide-l", "slide-r"); void m.offsetWidth; m.classList.add(slide); }
+}
+$("tiers").addEventListener("click", e => { const t = e.target.closest("button")?.dataset.t; if (t) selectTier(t); });
+
+// Mobile: swipe left/right to move between tabs. Stops at the first and last tab (no wrap-around).
+// Ignored while a sheet is open, and when the swipe starts on something that scrolls sideways or a form field.
+const TIERS = ["world", "national", "state", "mine"];
+let swipe = null;
+document.addEventListener("touchstart", e => {
+  swipe = null;
+  if (WIDE.matches || e.touches.length !== 1 || document.querySelector(".sheet.open")) return;
+  for (let n = e.target; n && n !== document.body; n = n.parentElement) {
+    if (n.matches?.("input, select, textarea, .trend, svg")) return;
+    if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return;
+  }
+  const t = e.touches[0];
+  swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+}, { passive: true });
+document.addEventListener("touchend", e => {
+  if (!swipe) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, ms = Date.now() - swipe.at;
+  swipe = null;
+  if (Math.abs(dx) < 60 || Math.abs(dx) < 1.5 * Math.abs(dy) || ms > 800) return; // not a deliberate sideways swipe
+  const i = TIERS.indexOf(state.tier), j = Math.max(0, Math.min(TIERS.length - 1, i + (dx < 0 ? 1 : -1)));
+  if (j !== i) selectTier(TIERS[j], dx < 0 ? "slide-l" : "slide-r");
+}, { passive: true });
 $("openSettings").onclick = () => openSheet(true);
 $("closeSettings").onclick = () => openSheet(false);
 $("sheetBg").onclick = () => openSheet(false);
