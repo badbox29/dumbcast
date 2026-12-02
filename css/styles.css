@@ -185,3 +185,10 @@ textarea { width: 100%; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, mono
 .contrib:first-of-type { border-top: 0; }
 .contrib em { font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
 .preview { font-size: 13px; color: var(--dim); margin: 6px 0 0 16px; padding: 0; }
+
+/* Tab change by swipe (mobile): a short slide in from the side you swiped toward. */
+@keyframes slideL { from { transform: translateX(28px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes slideR { from { transform: translateX(-28px); opacity: .4; } to { transform: none; opacity: 1; } }
+#main.slide-l, #side.slide-l { animation: slideL .22s ease-out; }
+#main.slide-r, #side.slide-r { animation: slideR .22s ease-out; }
+@media (prefers-reduced-motion: reduce) { #main.slide-l, #main.slide-r, #side.slide-l, #side.slide-r { animation: none; } }
