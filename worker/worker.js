@@ -1115,6 +1115,33 @@ async function driftSummary(env) {
 }
 
 // ---------- trend ----------
+// Timing study: average headline dumbness by weekday × hour (US Eastern), from the pulse table.
+// Each headline is compared with its own outlet's average, so the map shows *when* news gets dumber,
+// not just which outlets happen to post at which hours.
+const PULSE_DAYS = 120, PULSE_MIN_N = 8;
+const etParts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" });
+const DOW = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+async function pulseData(env, scope) {
+  const { results } = await env.DB.prepare("SELECT hour, source, n, total FROM pulse WHERE scope=? AND hour >= ?")
+    .bind(scope, now() - PULSE_DAYS * 86400).all();
+  const rows = results || [];
+  const src = new Map(); let N = 0, T = 0;
+  for (const r of rows) { const g = src.get(r.source) || { n: 0, t: 0 }; g.n += r.n; g.t += r.total; src.set(r.source, g); N += r.n; T += r.total; }
+  const G = N ? T / N : null;
+  const acc = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ n: 0, r: 0 })));
+  const days = new Set(); let first = null;
+  for (const r of rows) {
+    const p = Object.fromEntries(etParts.formatToParts(new Date(r.hour * 1000)).map(x => [x.type, x.value]));
+    const d = DOW[p.weekday], h = Number(p.hour) % 24;
+    if (d === undefined || !Number.isInteger(h)) continue;
+    const g = src.get(r.source);
+    acc[d][h].n += r.n; acc[d][h].r += r.total - (g.t / g.n) * r.n; // residual vs the outlet's own average
+    days.add(`${p.year}-${p.month}-${p.day}`); if (first === null || r.hour < first) first = r.hour;
+  }
+  const cells = acc.map(row => row.map(c => c.n >= PULSE_MIN_N ? { n: c.n, avg: Math.round((G + c.r / c.n) * 100) / 100 } : { n: c.n }));
+  return { scope, days: days.size, since: first, headlines: N, avg: G === null ? null : Math.round(G * 100) / 100, minN: PULSE_MIN_N, cells };
+}
+
 async function trendData(env, scope, days) {
   const since = etDay(Date.now() - days * 86400e3);
   const { results } = await env.DB.prepare(
@@ -1422,6 +1449,12 @@ async function route(req, env, ctx, url, p) {
     if (!KEY_RE.test(scope) || scope.startsWith("feed:")) throw new HttpError(400, "Bad scope");
     const days = [30, 90, 365].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 90;
     return json(await trendData(env, scope, days));
+  }
+
+  if (p === "/api/pulse" && req.method === "GET") {
+    const scope = url.searchParams.get("scope") || "us";
+    if (!KEY_RE.test(scope) || scope.startsWith("feed:")) throw new HttpError(400, "Bad scope");
+    return json(await pulseData(env, scope));
   }
 
   if (p.startsWith("/api/admin/")) {
@@ -1766,4 +1799,4 @@ async function calibrationReport(env, raw = false) {
   return raw ? data : json(data);
 }
 
-export { claudeMessage as claudeMessageForTest, gatherInput, trendData, driftCheck, enrollReferences, _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
+export { pulseData, claudeMessage as claudeMessageForTest, gatherInput, trendData, driftCheck, enrollReferences, _resetAiCache, rankModels, scoreHeadlines, runCycle, runScope, startDaily, pollBatches, parseFeed, validateFeedUrl, stateDef, parentOf, buildUserPrompt, eventScore, scoreEvents, aggregate, parseActual, etDay, SCHEMA }; // for tests
