@@ -202,6 +202,7 @@ roughly $0.06 per area per day.
 | `POST` | `/api/scopes` | Register a state (`{"kind":"state","state":"GA"}`) or feed (`{"kind":"feed","url":"…"}`) |
 | `GET` | `/api/report?scope=st:GA[&day=YYYY-MM-DD]` | Full Actual IQ report |
 | `GET` | `/api/trend?scope=us&days=30\|90\|365` | Daily Actual IQ, 7-day trend, measuring changes, latest drift check |
+| `GET` | `/api/pulse?scope=us` | Timing study: weekday × hour (US Eastern) headline dumbness, last 120 days, each outlet compared with its own average |
 | `GET` | `/api/calibration` | Headline-scorer drift + Haiku-vs-Sonnet audits |
 | `POST` | `/api/admin/run` | Fetch + score headlines now (admin) |
 | `POST` | `/api/admin/actual` | `{}` start today's Actual IQ, `{"action":"poll"}`, `{"action":"audit"}`, `{"action":"drift"}` (re-score the reference days now), or `{"force":true,"scopes":["us"],"reason":"…"}` to re-run (admin) |
@@ -220,6 +221,7 @@ D1 tables, all created automatically:
 | `headlines` | Title, link, outlet, snippet, first/last seen | 7 days |
 | `score_cache` | Feels-like scores per normalized headline | 30 days |
 | `readings` | Hourly mean headline dumbness per area | 90 days |
+| `pulse` | Timing study: new headlines per area, hour and outlet, with summed scores | About 13 months |
 | `actual_runs` | Each daily scoring run: exact input, prompt, model, tokens, cost | Kept |
 | `actual_events` | Every event: clusters, five dimension scores, confidence, impact, weight, inclusion and reason | Kept |
 | `actual_days` | The published numbers. Re-runs add a revision; originals are never overwritten. | Kept |
