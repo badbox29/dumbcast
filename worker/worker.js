@@ -1318,6 +1318,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS score_cache ( title_hash TEXT PRIMARY KEY, c INTEGER NOT NULL, a INTEGER NOT NULL, o INTEGER NOT NULL, t INTEGER NOT NULL, x INTEGER NOT NULL, total INTEGER NOT NULL, scorer TEXT, scored_at INTEGER NOT NULL )",
   "CREATE TABLE IF NOT EXISTS headlines ( scope TEXT NOT NULL, title_hash TEXT NOT NULL, title TEXT NOT NULL, link TEXT NOT NULL, source TEXT, summary TEXT, published INTEGER, dupes INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (scope, title_hash) )",
   "CREATE INDEX IF NOT EXISTS idx_headlines_scope_seen ON headlines(scope, last_seen)",
+  // Timing study: newly seen headlines, totaled per scope, hour (UTC) and outlet. Small; kept ~13 months.
+  "CREATE TABLE IF NOT EXISTS pulse ( scope TEXT NOT NULL, hour INTEGER NOT NULL, source TEXT NOT NULL, n INTEGER NOT NULL, total INTEGER NOT NULL, c INTEGER NOT NULL, a INTEGER NOT NULL, o INTEGER NOT NULL, t INTEGER NOT NULL, x INTEGER NOT NULL, PRIMARY KEY (scope, hour, source) )",
   "CREATE TABLE IF NOT EXISTS readings ( scope TEXT NOT NULL, ts INTEGER NOT NULL, mean REAL NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (scope, ts) )",
   "CREATE TABLE IF NOT EXISTS calibration ( ts INTEGER NOT NULL, anchor INTEGER NOT NULL, expected INTEGER NOT NULL, got INTEGER, scorer TEXT, PRIMARY KEY (ts, anchor) )",
   "CREATE TABLE IF NOT EXISTS actual_runs ( id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL, mode TEXT, model TEXT, prompt_version TEXT, batch_id TEXT, n_items INTEGER, input_json TEXT, user_prompt TEXT, climate_summary TEXT, input_tokens INTEGER, output_tokens INTEGER, cost REAL, error TEXT, reason TEXT, created_at INTEGER NOT NULL, completed_at INTEGER )",
@@ -1599,6 +1601,7 @@ async function runCycle(env, { force = false } = {}) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM headlines WHERE last_seen < ?").bind(t - 7 * 86400),
     env.DB.prepare("DELETE FROM readings WHERE ts < ?").bind(t - 90 * 86400),
+    env.DB.prepare("DELETE FROM pulse WHERE hour < ?").bind(t - 400 * 86400),
     env.DB.prepare("DELETE FROM score_cache WHERE scored_at < ?").bind(t - 30 * 86400),
     env.DB.prepare("DELETE FROM rate_limits WHERE ts < ?").bind(t - 86400),
   ]);
@@ -1689,6 +1692,32 @@ async function runScope(env, key) {
   if (!scored.length) return fail("Scoring failed for every headline");
   const mean = scored.reduce((sum, i) => sum + cmap.get(i.hash).total, 0) / scored.length;
 
+  // Timing study: count headlines the first time this scope sees them, in the hour they were published
+  // (or first seen, if the feed gives no time). Anything published over 3h ago is skipped, so a scope's
+  // first run or a slow feed doesn't pile old stories into the current hour.
+  const pulse = [];
+  if (!key.startsWith("feed:")) {
+    const { results: known } = await env.DB.prepare(
+      `SELECT title_hash FROM headlines WHERE scope=? AND title_hash IN (${scored.map(() => "?").join(",")})`
+    ).bind(key, ...scored.map(i => i.hash)).all();
+    const old = new Set((known || []).map(r => r.title_hash));
+    const agg = new Map();
+    for (const it of scored) {
+      if (old.has(it.hash) || (it.published && it.published < t - 3 * 3600)) continue;
+      const hour = Math.floor(Math.min(it.published || t, t) / 3600) * 3600;
+      const src = String(it.source || it.via || "unknown").slice(0, 80);
+      const sc = cmap.get(it.hash), k = hour + "|" + src;
+      const g = agg.get(k) || { hour, src, n: 0, total: 0, c: 0, a: 0, o: 0, t: 0, x: 0 };
+      g.n++; g.total += sc.total; for (const d of DIMS) g[d] += sc[d] || 0;
+      agg.set(k, g);
+    }
+    for (const g of agg.values()) pulse.push(env.DB.prepare(
+      `INSERT INTO pulse (scope, hour, source, n, total, c, a, o, t, x) VALUES (?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(scope, hour, source) DO UPDATE SET n=n+excluded.n, total=total+excluded.total,
+         c=c+excluded.c, a=a+excluded.a, o=o+excluded.o, t=t+excluded.t, x=x+excluded.x`
+    ).bind(key, g.hour, g.src, g.n, g.total, g.c, g.a, g.o, g.t, g.x));
+  }
+
   const stmts = scored.map(it => env.DB.prepare(
     `INSERT INTO headlines (scope, title_hash, title, link, source, summary, published, dupes, first_seen, last_seen, via)
      VALUES (?,?,?,?,?,?,?,?,?,?,?)
@@ -1696,6 +1725,7 @@ async function runScope(env, key) {
        dupes=MAX(headlines.dupes, excluded.dupes), summary=COALESCE(excluded.summary, headlines.summary),
        via=CASE WHEN headlines.via IS NULL OR headlines.via LIKE '%google%' THEN excluded.via ELSE headlines.via END`
   ).bind(key, it.hash, it.title, it.link, it.source, it.summary || null, it.published, it.dupes, t, t, it.via || null));
+  stmts.unshift(...pulse);
   stmts.push(env.DB.prepare("INSERT OR REPLACE INTO readings (scope, ts, mean, n) VALUES (?,?,?,?)").bind(key, t, mean, scored.length));
   // A run that produced a reading clears the error: one flaky source out of several isn't worth flagging.
   // (Partial failures still come back in the /api/admin/run output and the Worker logs.)
