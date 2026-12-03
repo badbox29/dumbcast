@@ -206,7 +206,7 @@ function render() {
   );
 
   // Headlines live in their own column (#side): beside everything on wide screens, below the forecast on phones.
-  fill(main, heroEl, adv, tiles, sparkCard(r), outlookCard(r), compareCard(c));
+  fill(main, heroEl, adv, tiles, sparkCard(r), pulseCard(r), outlookCard(r), compareCard(c));
   const side = $("side"), keepScroll = side.scrollTop;
   fill(side, headlinesCard(r)); side.hidden = false; side.scrollTop = keepScroll;
   showCronWarning();
@@ -307,6 +307,54 @@ function sparkCard(r) {
   const fmt = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric" });
   return el("div", { class: "card" }, h3q("Last 24 hours · dashed line = 100", "chart"), svg,
     el("div", { class: "spark-axis" }, el("span", {}, fmt(pts[0].ts)), el("span", {}, `low ${Math.min(...pts.map(p => p.feels))} · high ${Math.max(...pts.map(p => p.feels))}`), el("span", {}, "now")));
+}
+
+// "When is news dumbest?": weekday × hour heatmap (US Eastern) from the timing study.
+// Cells stay blank until they have enough headlines behind them; until then the card says it's collecting.
+const pulseCache = {};
+const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const hourLabel = h => (h % 12 || 12) + (h < 12 ? " AM" : " PM");
+function pulseCard(r) {
+  if (!r.key || r.key.startsWith("mine") || r.key.startsWith("feed:")) return null; // My Feeds isn't collected
+  const box = el("div", { class: "card pulse" }, h3q("When is news dumbest?", "pulse"));
+  const hit = pulseCache[r.key];
+  if (hit && Date.now() - hit.at < 30 * 60e3) { drawPulse(box, hit.data); return box; }
+  box.append(el("div", { class: "tile-d" }, "Loading…"));
+  api("/api/pulse?scope=" + encodeURIComponent(r.key))
+    .then(d => { pulseCache[r.key] = { at: Date.now(), data: d }; box.replaceChildren(box.firstChild); drawPulse(box, d); })
+    .catch(() => { box.replaceChildren(box.firstChild, el("div", { class: "tile-d" }, "Couldn't load the timing study right now.")); });
+  return box;
+}
+function drawPulse(box, P) {
+  const GOAL = 30, ready = P.days >= GOAL;
+  const filled = P.cells.flat().filter(c => c.avg != null);
+  // Color by distance from the area's overall average: blue = calmer than usual, warm = dumber.
+  const color = c => {
+    if (c.avg == null) return c.n ? "rgba(255,255,255,.07)" : "rgba(255,255,255,.03)";
+    const d = Math.max(-1, Math.min(1, (c.avg - P.avg) / 1.2));
+    return d >= 0 ? `color-mix(in srgb, #ff6b5e ${Math.round(d * 85)}%, #6c8fc9)` : `color-mix(in srgb, #4fe3f0 ${Math.round(-d * 70)}%, #6c8fc9)`;
+  };
+  const info = el("div", { class: "pulse-info" }, "Tap a square for details.");
+  const grid = el("div", { class: "pulse-grid" }, el("span", {}),
+    ...Array.from({ length: 24 }, (_, h) => el("span", { class: "pulse-hr" }, h % 6 === 0 ? hourLabel(h).replace(" ", "").toLowerCase().replace("m", "") : "")));
+  P.cells.forEach((row, d) => {
+    grid.append(el("span", { class: "pulse-day" }, WEEK[d][0] + WEEK[d].slice(1, 2)));
+    row.forEach((c, h) => {
+      const label = `${WEEK[d]} ${hourLabel(h)} · ` + (c.avg != null ? `avg ${c.avg.toFixed(2)} of 15 (${c.n} headlines; overall ${P.avg.toFixed(2)})` : c.n ? `only ${c.n} headline${c.n > 1 ? "s" : ""} so far (needs ${P.minN})` : "no headlines yet");
+      grid.append(el("button", { class: "pulse-cell", style: `background:${color(c)}`, title: label, "aria-label": label, onclick: () => { info.textContent = label; } }));
+    });
+  });
+  let note;
+  if (!ready) note = `Collecting · day ${P.days} of about ${GOAL}. Squares fill in once they have ${P.minN}+ headlines; read nothing into it yet.`;
+  else if (filled.length) {
+    const all = P.cells.flatMap((row, d) => row.map((c, h) => ({ c, d, h }))).filter(x => x.c.avg != null).sort((a, b) => b.c.avg - a.c.avg);
+    const w = all[0], b = all[all.length - 1];
+    note = `Dumbest: ${WEEK[w.d]} around ${hourLabel(w.h)}. Most sensible: ${WEEK[b.d]} around ${hourLabel(b.h)}. Based on ${P.days} days and ${P.headlines} headlines.`;
+  }
+  box.append(...[grid, info,
+    el("div", { class: "pulse-legend" }, el("span", {}, "calmer"), el("i", {}), el("span", {}, "dumber than usual")),
+    ready ? null : el("div", { class: "pulse-prog" }, el("i", { style: `width:${Math.min(100, Math.round(P.days / GOAL * 100))}%` })),
+    el("div", { class: "tile-d", style: "margin-top:6px" }, note)].filter(Boolean));
 }
 
 function outlookCard(r) {
@@ -500,6 +548,7 @@ const GUIDE = [
   ["conditions", "Conditions and advisories", `<p>A weather-style label for the Feels like number:</p><ul><li>🧠 115+ Brilliantly clear</li><li>☀️ 105–114 Mostly lucid</li><li>⛅ 95–104 Seasonal normal</li><li>🌧️ 85–94 Scattered nonsense</li><li>⛈️ 75–84 Stupidity Watch</li><li>🌪️ 65–74 Stupidity Warning</li><li>☄️ under 65 Extreme Stupidity Emergency</li></ul><p>The sky color follows the same scale.</p>`],
   ["tiles", "The four tiles", `<p>All four come from the current headlines for this tab. Tap any tile for a plain-English reading of its number.</p><ul><li><b>Chance of hot takes:</b> share of headlines scoring 2+ (of 3) on outrage or clickbait.</li><li><b>Wind:</b> which kind of dumb is strongest, and how strong. Speed = that kind's average × 15 mph (45 is maxed out).</li><li><b>BS index:</b> average clickbait, 0–10.</li><li><b>Florida Man index:</b> how bizarre the events themselves are, 0–10.</li></ul>`],
   ["chart", "Last 24 hours", `<p>Feels like for each hourly reading over the past day. The dashed line is 100. Peaks are hours when the headlines got dumber than usual.</p>`],
+  ["pulse", "When is news dumbest?", `<p>Each square is one hour of one weekday (US Eastern time). Its color shows how dumb the headlines that first appeared in that hour were, compared with this area's overall average: <b>blue</b> calmer, <b>red</b> dumber.</p><p>Every headline is compared with its own outlet's usual level first, so the map shows <i>when</i> news gets dumber, not just which outlets post at which hours. Squares stay blank until at least 8 headlines have landed in them, and the pattern only means something after about a month of collecting. Thin weekend and overnight newsroom staffing can show up here too.</p>`],
   ["outlook", "5-day outlook", `<p>Not a prediction of events: it's the average Feels like for each weekday over the last 4 weeks. Mondays and election weeks tend to have their own character. It needs about a week of history before it fills in.</p>`],
   ["compare", "Compared to here", `<p>The other tabs' Feels like next to this one. "6 pts dumber" means that tab's headlines currently feel 6 IQ points dumber than this one's.</p>`],
   ["headlines", "Headlines", `<p>The headlines behind the current reading, linked to the original stories. The number on the right is the headline's dumbness score, 0–15 (the five 0–3 scores added up):</p><div class="swatches"><span style="background:#7cc4ff">0–2</span><span style="background:#8fe3b0">3–5</span><span style="background:#ffe27a">6–8</span><span style="background:#ffad5c">9–11</span><span style="background:#ff6b6b">12–15</span></div><p>Colored tags show which kinds of dumb a headline scored 2 or more (of 3) on: <span class="cat" style="--c:#ff7ad9">Clickbait</span> <span class="cat" style="--c:#4fe3f0">Absurd</span> <span class="cat" style="--c:#ff6b5e">Outrage</span> <span class="cat" style="--c:#ffd166">Trivial</span> <span class="cat" style="--c:#b39dff">Incoherent</span>. A headline can carry several, and a bolder tag means it maxed out that category (3 of 3). Use the filter pills to show only one kind, or <b>Just the news</b> to hide everything tagged, and the dashed button to flip between dumbest-first and smartest-first. "+2 sources" means other outlets ran the same story.</p>`],
@@ -680,6 +729,16 @@ const Demo = (() => {
       if (b.kind === "feed") return { key: "feed:" + hashStr(b.url).toString(16).padStart(16, "0").slice(0, 16), label: b.label || new URL(b.url).hostname, preview: ["(Demo) Headlines from this feed would appear here", "(Demo) The live version fetches and validates the feed"] };
     }
     if (path.startsWith("/api/report")) return report(new URLSearchParams(path.split("?")[1]).get("scope"));
+    if (path.startsWith("/api/pulse")) {
+      const key = new URLSearchParams(path.split("?")[1]).get("scope");
+      seed = hashStr("p" + key) % 2147483646 + 1;
+      const base = 1.1, cells = Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => {
+        const n = Math.round((h < 6 ? 6 : 18) * (d > 4 ? .7 : 1) + rand() * 10);
+        const lift = (h >= 19 || h <= 1 ? .5 : h >= 6 && h <= 10 ? -.35 : 0) + (d > 4 ? .35 : 0) + (rand() - .5) * .3;
+        return n >= 8 ? { n, avg: Math.round((base + lift) * 100) / 100 } : { n };
+      }));
+      return { scope: key, days: 34, since: Date.now() / 1000 - 34 * 86400, headlines: 2650, avg: base, minN: 8, cells };
+    }
     if (path.startsWith("/api/trend")) {
       const qp = new URLSearchParams(path.split("?")[1]), days = Number(qp.get("days")) || 90, key = qp.get("scope");
       seed = hashStr("t" + key) % 2147483646 + 1;
