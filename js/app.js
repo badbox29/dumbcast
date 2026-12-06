@@ -208,7 +208,7 @@ function render() {
   // Headlines live in their own column (#side): beside everything on wide screens, below the forecast on phones.
   fill(main, heroEl, adv, tiles, sparkCard(r), pulseCard(r), outlookCard(r), compareCard(c));
   const side = $("side"), keepScroll = side.scrollTop;
-  fill(side, headlinesCard(r)); side.hidden = false; side.scrollTop = keepScroll;
+  fill(side, headlinesCard(r), sourcesCard(r)); side.hidden = false; side.scrollTop = keepScroll;
   showCronWarning();
   $("foot").textContent = [`Updated ${ago(r.updated)}`, state.data.scoredBy ? `scored by ${state.data.scoredBy}` : "", r.hadProblem ? "some sources didn't respond" : ""].filter(Boolean).join(" · ");
 }
@@ -417,6 +417,29 @@ function headlinesCard(r) {
     list.length > fold ? el("button", { class: "more", onclick: () => { state.showAll = !state.showAll; render(); } }, state.showAll ? "Show fewer" : `Show all ${list.length}`) : null);
 }
 
+// The tab's sources: each outlet with its average dumbness per headline over the last week (0–15),
+// dumbest first. Backups are news searches used only when the regular sources come back thin.
+function sourcesCard(r) {
+  let rows;
+  if (r.kind === "mine") {
+    const stats = new Map((r.feedStats || []).map(f => [f.key, f]));
+    rows = state.feeds.map(f => ({ name: f.label, ...(stats.get(f.key) || { n: 0, avg: null }) }));
+  } else rows = r.sources || [];
+  if (!rows.length) return null;
+  const main = rows.filter(x => !x.backup).sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1)), backup = rows.filter(x => x.backup);
+  const row = x => {
+    const note = x.status === "down" ? "not responding" : x.status === "standby" ? "backup · not needed lately" : x.backup ? "backup" : x.n ? `${x.n} headline${x.n === 1 ? "" : "s"} this week` : "no headlines yet";
+    const pct = x.avg == null ? 0 : Math.max(3, Math.min(100, x.avg / 6 * 100)); // 6+ of 15 fills the bar
+    return el("div", { class: "src-row" + (x.backup || x.status === "down" ? " dim" : "") },
+      el("div", { class: "src-name" }, x.name, el("small", {}, note)),
+      el("div", { class: "bar" }, el("i", { style: `width:${pct}%;background:${x.avg == null ? "transparent" : scoreColor(Math.round(x.avg))}` })),
+      el("span", { class: "num" }, x.avg == null ? "—" : x.avg.toFixed(1)));
+  };
+  return el("div", { class: "card sources" }, h3q(`Sources · ${main.length}`, "sources"),
+    el("div", { class: "tile-d" }, "Average dumbness per headline over the past week (0–15), dumbest first."),
+    ...main.map(row), ...backup.map(row));
+}
+
 // ---------------- Actual IQ report ----------------
 function openSheetEl(id, open) { $(id).classList.toggle("open", open); $({ report: "reportBg", guide: "guideBg" }[id] || "sheetBg").classList.toggle("open", open); }
 async function openReport(key, name) {
@@ -548,6 +571,7 @@ const GUIDE = [
   ["conditions", "Conditions and advisories", `<p>A weather-style label for the Feels like number:</p><ul><li>🧠 115+ Brilliantly clear</li><li>☀️ 105–114 Mostly lucid</li><li>⛅ 95–104 Seasonal normal</li><li>🌧️ 85–94 Scattered nonsense</li><li>⛈️ 75–84 Stupidity Watch</li><li>🌪️ 65–74 Stupidity Warning</li><li>☄️ under 65 Extreme Stupidity Emergency</li></ul><p>The sky color follows the same scale.</p>`],
   ["tiles", "The four tiles", `<p>All four come from the current headlines for this tab. Tap any tile for a plain-English reading of its number.</p><ul><li><b>Chance of hot takes:</b> share of headlines scoring 2+ (of 3) on outrage or clickbait.</li><li><b>Wind:</b> which kind of dumb is strongest, and how strong. Speed = that kind's average × 15 mph (45 is maxed out).</li><li><b>BS index:</b> average clickbait, 0–10.</li><li><b>Florida Man index:</b> how bizarre the events themselves are, 0–10.</li></ul>`],
   ["chart", "Last 24 hours", `<p>Feels like for each hourly reading over the past day. The dashed line is 100. Peaks are hours when the headlines got dumber than usual.</p>`],
+  ["sources", "Sources", `<p>The outlets behind this tab and how dumb their headlines have been over the past week: the average headline score on the same 0–15 scale as the headline list. A bigger, warmer bar means dumber.</p><p>National is the main cable and broadcast newsrooms plus public media. A state tab uses that state's statehouse newsroom plus its local TV newsrooms where they've been set up, or news search where they haven't. A <b>backup</b> is a news search used only when the regular sources come back thin. "Not responding" means the outlet's feed didn't answer on the last hourly run; it's tried again every hour.</p>`],
   ["pulse", "When is news dumbest?", `<p>Each square is one hour of one weekday (US Eastern time). Its color shows how dumb the headlines that first appeared in that hour were, compared with this area's overall average: <b>blue</b> calmer, <b>red</b> dumber.</p><p>Every headline is compared with its own outlet's usual level first, so the map shows <i>when</i> news gets dumber, not just which outlets post at which hours. Squares stay blank until at least 8 headlines have landed in them, and the pattern only means something after about a month of collecting. Thin weekend and overnight newsroom staffing can show up here too.</p>`],
   ["outlook", "5-day outlook", `<p>Not a prediction of events: it's the average Feels like for each weekday over the last 4 weeks. Mondays and election weeks tend to have their own character. It needs about a week of history before it fills in.</p>`],
   ["compare", "Compared to here", `<p>The other tabs' Feels like next to this one. "6 pts dumber" means that tab's headlines currently feel 6 IQ points dumber than this one's.</p>`],
@@ -574,7 +598,19 @@ function openGuide(section) {
 }
 
 // ---------------- settings sheet ----------------
-function openSheet(open) { $("sheet").classList.toggle("open", open); $("sheetBg").classList.toggle("open", open); if (open) renderSheet(); }
+// Settings tabs: Locations, My Feeds, Connection, Devices. Opens on the last one used this session,
+// or on Connection while the app is still showing sample data.
+let settingsPane = null;
+function showPane(p) {
+  settingsPane = p;
+  for (const b of $("stabs").children) { const on = b.dataset.p === p; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); }
+  for (const sec of document.querySelectorAll("#sheet .spane")) sec.hidden = sec.dataset.p !== p;
+}
+$("stabs").addEventListener("click", e => { const p = e.target.closest("button")?.dataset.p; if (p) showPane(p); });
+function openSheet(open, pane) {
+  $("sheet").classList.toggle("open", open); $("sheetBg").classList.toggle("open", open);
+  if (open) { showPane(pane || settingsPane || (state.demo ? "connection" : "locations")); renderSheet(); }
+}
 function renderSheet() {
   $("locList").replaceChildren(...state.locations.map((L, i) => el("div", { class: "row" },
     el("div", {}, L.label, el("small", {}, STATES[L.state] || L.state)),
@@ -688,8 +724,15 @@ const Demo = (() => {
       outlook: [1, 2, 3, 4, 5].map(d => ({ dow: (new Date().getDay() + d) % 7, feels: Math.round(feels + (rand() - .5) * 24) })),
       dims: { c: avg("c"), a: avg("a"), o: avg("o"), t: avg("t"), x: avg("x") },
       hotTakes: Math.round(100 * headlines.filter(h => h.o >= 2 || h.c >= 2).length / n), headlines,
+      sources: (DEMO_SOURCES[kind] || []).map(([name, backup]) => ({ name, backup: !!backup, status: backup ? "standby" : "ok",
+        n: backup ? 0 : 20 + Math.floor(rand() * 120), avg: backup ? null : Math.round((0.4 + rand() * 2.2 + (/Fox|CNN|MS NOW|FOX 5|11Alive|WSB/.test(name) ? .6 : 0)) * 100) / 100 })),
     };
   }
+  const DEMO_SOURCES = {
+    world: [["BBC News"], ["NPR"], ["Google News"]],
+    us: [["Fox News"], ["CNN"], ["MS NOW"], ["ABC News"], ["CBS News"], ["NBC News"], ["NPR"], ["PBS NewsHour"]],
+    st: [["Georgia Recorder"], ["FOX 5 Atlanta"], ["11Alive"], ["WSB-TV"], ["Bing News search", true]],
+  };
   const EVENTS = [
     ["Legislature passes budget after independent cost review", "State legislature", 78, 74, 76, 62, 72, .8, 4, "Lawmakers cited a nonpartisan fiscal analysis and amended the bill after it flagged a shortfall.", ""],
     ["Agency corrects jobs report after data error", "Labor statistics agency", 80, 85, 75, 88, 74, .85, 3, "The agency identified its own error, published the correction and explained the methodology change.", ""],
@@ -761,7 +804,7 @@ const Demo = (() => {
       const feeds = (q.get("mine") || "").split(",").filter(Boolean);
       const wIQ = scopes.world?.actual?.iq;
       const mine = feeds.length ? { ...scope("mine:" + feeds.join(), "My Feeds", "mine", 0.4), history: [], outlook: [], feels24: null,
-        borrowedActual: wIQ ? { from: "world", iq: wIQ } : null } : { empty: true };
+        borrowedActual: wIQ ? { from: "world", iq: wIQ } : null, feedStats: feeds.map((k, i) => ({ key: k, n: 15 + i * 9, avg: 1.2 + i * .8 })) } : { empty: true };
       return { now: Date.now() / 1000, scoredBy: "sample data", scopes, mine };
     }
     throw new Error("Not available in demo");
@@ -799,6 +842,7 @@ document.addEventListener("touchend", e => {
   if (j !== i) selectTier(TIERS[j], dx < 0 ? "slide-l" : "slide-r");
 }, { passive: true });
 $("openSettings").onclick = () => openSheet(true);
+$("demo").onclick = () => openSheet(true, "connection");
 $("closeSettings").onclick = () => openSheet(false);
 $("sheetBg").onclick = () => openSheet(false);
 $("addLoc").onclick = addLocation;
