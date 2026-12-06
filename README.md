@@ -16,8 +16,7 @@ A weather app for the news, covering the US for now: **World**, **National**, yo
 **[▶ Try the demo](https://badbox29.github.io/dumbcast)** — it runs on sample data until you connect your own
 Worker in ⚙︎ Settings → Connection.
 
-No build tools, no npm, no framework. Static files on GitHub Pages and a Cloudflare Worker, set up
-the same way as [Rounds](https://github.com/badbox29/rounds).
+No build tools, no npm, no framework. Static files on GitHub Pages and a Cloudflare Worker.
 
 ---
 
