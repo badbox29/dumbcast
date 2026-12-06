@@ -68,31 +68,104 @@ const STATE_FEEDS = {
   WV: "https://westvirginiawatch.com/feed/", WI: "https://wisconsinexaminer.com/feed/", WY: "https://wyofile.com/feed/",
 };
 
-// Disambiguate names that collide with countries or cities in news search.
-const STATE_QUERY = { GA: "Georgia state", WA: "Washington state", NY: "New York state", DC: "Washington DC" };
+const STATEHOUSE_NAMES = {
+  "alabamareflector.com": "Alabama Reflector",
+  "alaskabeacon.com": "Alaska Beacon",
+  "azmirror.com": "Arizona Mirror",
+  "arkansasadvocate.com": "Arkansas Advocate",
+  "calmatters.org": "CalMatters",
+  "coloradonewsline.com": "Colorado Newsline",
+  "ctmirror.org": "CT Mirror",
+  "floridaphoenix.com": "Florida Phoenix",
+  "georgiarecorder.com": "Georgia Recorder",
+  "civilbeat.org": "Civil Beat",
+  "idahocapitalsun.com": "Idaho Capital Sun",
+  "indianacapitalchronicle.com": "Indiana Capital Chronicle",
+  "iowacapitaldispatch.com": "Iowa Capital Dispatch",
+  "kansasreflector.com": "Kansas Reflector",
+  "kentuckylantern.com": "Kentucky Lantern",
+  "lailluminator.com": "Louisiana Illuminator",
+  "mainemorningstar.com": "Maine Morning Star",
+  "marylandmatters.org": "Maryland Matters",
+  "michiganadvance.com": "Michigan Advance",
+  "minnesotareformer.com": "Minnesota Reformer",
+  "mississippitoday.org": "Mississippi Today",
+  "missouriindependent.com": "Missouri Independent",
+  "dailymontanan.com": "Daily Montanan",
+  "nebraskaexaminer.com": "Nebraska Examiner",
+  "nevadacurrent.com": "Nevada Current",
+  "newhampshirebulletin.com": "New Hampshire Bulletin",
+  "newjerseymonitor.com": "New Jersey Monitor",
+  "sourcenm.com": "Source NM",
+  "ncnewsline.com": "NC Newsline",
+  "northdakotamonitor.com": "North Dakota Monitor",
+  "ohiocapitaljournal.com": "Ohio Capital Journal",
+  "oklahomavoice.com": "Oklahoma Voice",
+  "oregoncapitalchronicle.com": "Oregon Capital Chronicle",
+  "penncapital-star.com": "Pennsylvania Capital-Star",
+  "rhodeislandcurrent.com": "Rhode Island Current",
+  "scdailygazette.com": "SC Daily Gazette",
+  "southdakotasearchlight.com": "South Dakota Searchlight",
+  "tennesseelookout.com": "Tennessee Lookout",
+  "utahnewsdispatch.com": "Utah News Dispatch",
+  "vtdigger.org": "VTDigger",
+  "virginiamercury.com": "Virginia Mercury",
+  "washingtonstatestandard.com": "Washington State Standard",
+  "westvirginiawatch.com": "West Virginia Watch",
+  "wisconsinexaminer.com": "Wisconsin Examiner",
+  "wyofile.com": "WyoFile",
+};
+const statehouseName = url => { const h = new URL(url).hostname.replace(/^www\./, ""); return STATEHOUSE_NAMES[h] || h; };
 
+// Search queries for states without hand-picked local sources. Written to avoid other things with the same
+// name: "Georgia state" matched Georgia State University (sports), and plain "Georgia" matches the country.
+const STATE_QUERY = {
+  GA: 'Georgia -"Georgia State" -"Georgia Tech" -Bulldogs -Tbilisi',
+  WA: '"Washington state"', NY: '"New York state" OR Albany OR "Hochul"', DC: '"Washington DC" OR "D.C. Council"',
+};
+
+const bingNews = q => `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`;
+
+// ---------- sources ----------
+// Each source is a named outlet with one or more candidate feed addresses. Station sites move their feeds
+// around, so the Worker tries the candidates in order, remembers the first one that returns headlines
+// (settings.feed_pick), and moves on to the next if it stops working. /api/admin/feeds tests them all.
+//   backup: true → only fetched when the other sources came back thin (search feeds, as a safety net)
+const src = (name, ...urls) => ({ name, urls });
 const WORLD = {
   key: "world", kind: "world", label: "World",
-  feeds: [
-    "https://feeds.bbci.co.uk/news/world/rss.xml",
-    "https://feeds.npr.org/1004/rss.xml",
-    `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`,
+  sources: [
+    src("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    src("NPR", "https://feeds.npr.org/1004/rss.xml"),
+    src("Google News", `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`),
   ],
 };
-// Google News often answers 503 to Cloudflare, so national news comes straight from a spread of outlets
-// (left to right of center, wire-heavy), with Google as a bonus when it cooperates.
+// The main cable and broadcast newsrooms plus public media: what most Americans actually see.
+// CNN stopped updating its RSS feeds in 2024, so CNN comes from news search limited to cnn.com.
 const NATIONAL = {
   key: "us", kind: "national", label: "United States",
-  feeds: [
-    "https://feeds.npr.org/1001/rss.xml",
-    "https://www.cbsnews.com/latest/rss/main",
-    "https://moxie.foxnews.com/google-publisher/latest.xml",
-    "https://www.pbs.org/newshour/feeds/rss/headlines",
-    "https://thehill.com/news/feed/",
-    `https://news.google.com/rss?${US}`,
+  sources: [
+    src("Fox News", "https://moxie.foxnews.com/google-publisher/latest.xml", "https://moxie.foxnews.com/google-publisher/us.xml"),
+    src("CNN", bingNews("site:cnn.com"), `https://news.google.com/rss/search?q=${encodeURIComponent("site:cnn.com when:1d")}&${US}`),
+    src("MS NOW", "https://www.ms.now/feed", "https://www.ms.now/rss", "https://www.ms.now/feeds/latest", "https://www.msnbc.com/feeds/latest", bingNews("site:ms.now")),
+    src("ABC News", "https://abcnews.go.com/abcnews/topstories", "https://feeds.abcnews.com/abcnews/topstories"),
+    src("CBS News", "https://www.cbsnews.com/latest/rss/main"),
+    src("NBC News", "https://feeds.nbcnews.com/nbcnews/public/news", "https://www.nbcnews.com/rss"),
+    src("NPR", "https://feeds.npr.org/1001/rss.xml"),
+    src("PBS NewsHour", "https://www.pbs.org/newshour/feeds/rss/headlines"),
   ],
 };
-const bingNews = q => `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`;
+// Hand-picked mainstream local sources per state: local TV newsrooms from different networks. The statehouse
+// newsroom (STATE_FEEDS) is always added too, because Actual IQ needs government decisions to score.
+// States not listed here use the statehouse newsroom plus news search.
+const STATE_LOCAL = {
+  GA: [
+    src("FOX 5 Atlanta", "https://www.fox5atlanta.com/rss/category/news", "https://www.fox5atlanta.com/rss/category/local-news", "https://www.fox5atlanta.com/rss.xml"),
+    src("11Alive", "https://www.11alive.com/feeds/syndication/rss/news/local", "https://www.11alive.com/feeds/syndication/rss/news"),
+    src("WSB-TV", "https://www.wsbtv.com/arc/outboundfeeds/rss/?outputType=xml", "https://www.wsbtv.com/arc/outboundfeeds/rss/category/news/?outputType=xml"),
+  ],
+};
+const isSearchUrl = u => /(^|\.)(bing|google)\.com$/.test((() => { try { return new URL(u).hostname; } catch { return ""; } })());
 
 const KEY_RE = /^(world|us|st:[A-Z]{2}|feed:[0-9a-f]{16})$/;
 
@@ -105,12 +178,16 @@ function parentOf(key) {
 function stateDef(code) {
   const name = STATES[code];
   if (!name) throw new HttpError(400, "Pick a US state");
-  const q = STATE_QUERY[code] || name;
+  const q = STATE_QUERY[code] || `"${name}"`;
+  const house = STATE_FEEDS[code] ? [src(statehouseName(STATE_FEEDS[code]), STATE_FEEDS[code])] : [];
+  const local = STATE_LOCAL[code];
   return {
     key: `st:${code}`, kind: "state", label: name,
-    // Statehouse newsroom (government decisions: where most "reasoning events" live) + general state news
-    // from Bing, + Google News when it isn't refusing Cloudflare.
-    feeds: [STATE_FEEDS[code], bingNews(q), gnSearch(q)].filter(Boolean),
+    // Curated states: statehouse newsroom + local TV, with news search only as a backup.
+    // Others: statehouse newsroom + news search (Google when it isn't refusing Cloudflare).
+    sources: local
+      ? [...house, ...local, { ...src("Bing News search", bingNews(q)), backup: true }]
+      : [...house, src("Bing News search", bingNews(q)), src("Google News search", gnSearch(q))],
   };
 }
 
@@ -1248,11 +1325,31 @@ async function currentHeadlines(env, key, ts) {
   return results || [];
 }
 
+// The tab's sources, for the sources list in the app: each outlet with its headline count and average
+// dumbness (0-15) over the last 7 days, and whether it answered on the last run. No feed URLs.
+async function sourceSummary(env, key, statusJson, t) {
+  const { results } = await env.DB.prepare(
+    `SELECT h.via, COUNT(*) AS n, AVG(s.total) AS avg FROM headlines h JOIN score_cache s ON s.title_hash = h.title_hash
+      WHERE h.scope=? AND h.first_seen > ? GROUP BY h.via`
+  ).bind(key, t - 7 * 86400).all();
+  const stats = new Map();
+  for (const r of results || []) {
+    const k = viaName(r.via), g = stats.get(k) || { n: 0, sum: 0 };
+    g.n += r.n; g.sum += r.avg * r.n; stats.set(k, g);
+  }
+  let status = {}; try { status = JSON.parse(statusJson || "{}"); } catch {}
+  return sourcesFor(key).map(x => {
+    const g = stats.get(x.name);
+    return { name: x.name, backup: !!x.backup, status: status[x.name] || null, n: g?.n || 0, avg: g ? Math.round(g.sum / g.n * 100) / 100 : null };
+  });
+}
+
 async function scopeForecast(env, key, t, memo) {
-  const scope = await env.DB.prepare("SELECT key, kind, label, last_run_at, last_error FROM scopes WHERE key=?").bind(key).first();
+  const scope = await env.DB.prepare("SELECT key, kind, label, last_run_at, last_error, source_status FROM scopes WHERE key=?").bind(key).first();
   if (!scope) return { key, missing: true };
   const latest = await env.DB.prepare("SELECT ts, mean, n FROM readings WHERE scope=? ORDER BY ts DESC LIMIT 1").bind(key).first();
-  const base = { key, kind: scope.kind, label: scope.label, hadProblem: !!scope.last_error }; // details: /api/admin/status
+  const base = { key, kind: scope.kind, label: scope.label, hadProblem: !!scope.last_error, // details: /api/admin/status
+    sources: scope.kind === "feed" ? undefined : await sourceSummary(env, key, scope.source_status, t) };
   if (!latest) return { ...base, pending: true, actual: scope.kind === "feed" ? null : await actualSummary(env, key) };
 
   const b = await baselineFor(env, key, t, memo);
@@ -1301,6 +1398,14 @@ async function mineForecast(env, keys, t, memo) {
     sum += latest.mean * latest.n; n += latest.n; updated = Math.max(updated, latest.ts);
     all = all.concat((await currentHeadlines(env, key, latest.ts)).map(h => ({ ...h, feed: key })));
   }
+  // Per-feed 7-day stats for the sources list (the app knows each feed's name).
+  const feedStats = [];
+  for (const key of keys) {
+    const r = await env.DB.prepare(
+      `SELECT COUNT(*) AS n, AVG(s.total) AS avg FROM headlines h JOIN score_cache s ON s.title_hash = h.title_hash WHERE h.scope=? AND h.first_seen > ?`
+    ).bind(key, t - 7 * 86400).first();
+    feedStats.push({ key, n: r?.n || 0, avg: r?.avg == null ? null : Math.round(r.avg * 100) / 100 });
+  }
   if (!n) return { key: "mine", kind: "mine", label: "My Feeds", pending: keys.length > 0, empty: keys.length === 0 };
   const b = await baselineFor(env, "world", t, memo);
   // Custom feeds aren't scored for reasoning; they start from World's Actual IQ so My Feeds reads as a direct
@@ -1310,7 +1415,7 @@ async function mineForecast(env, keys, t, memo) {
   const mean = sum / n;
   all.sort((a, b2) => b2.total - a.total);
   return {
-    key: "mine", kind: "mine", label: "My Feeds", updated,
+    key: "mine", kind: "mine", label: "My Feeds", updated, feedStats,
     raw: Number(mean.toFixed(2)), actual: null, borrowedActual: worldActual ? { from: "world", iq: worldActual.iq, day: worldActual.day } : null,
     actualIQ: A, feels: feelsLike(mean, b, A), feels24: null, trend: 0,
     // My Feeds is always judged against the World normal, so it's calibrated exactly as far as World is.
@@ -1361,7 +1466,7 @@ const SCHEMA = [
 
 let schemaReady = null; // once per isolate
 // Columns added after first release. ALTER fails harmlessly when the column already exists.
-const MIGRATIONS = ["ALTER TABLE headlines ADD COLUMN via TEXT"];
+const MIGRATIONS = ["ALTER TABLE headlines ADD COLUMN via TEXT", "ALTER TABLE scopes ADD COLUMN source_status TEXT"];
 function ensureSchema(env) {
   if (!env.DB) throw new HttpError(500, "D1 binding DB is not configured");
   schemaReady ??= env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)))
@@ -1460,6 +1565,7 @@ async function route(req, env, ctx, url, p) {
   if (p.startsWith("/api/admin/")) {
     requireAdmin(req, env);
     if (p === "/api/admin/usage" && req.method === "GET") return json(await usageReport(env));
+    if (p === "/api/admin/feeds" && req.method === "POST") return json(await checkFeeds(env, await req.json().catch(() => ({}))));
     if (p === "/api/admin/calibration" && req.method === "GET") return calibrationReport(env);
     if (p === "/api/admin/status" && req.method === "GET") {
       const lastCron = await cronHeartbeat(env);
@@ -1538,7 +1644,7 @@ async function ensureWorld(env) {
   const t = now();
   await env.DB.batch([WORLD, NATIONAL].map(d => env.DB.prepare(
     "INSERT OR IGNORE INTO scopes (key, kind, label, feeds, created_at, last_requested_at) VALUES (?,?,?,?,?,?)"
-  ).bind(d.key, d.kind, d.label, JSON.stringify(d.feeds), t, t)));
+  ).bind(d.key, d.kind, d.label, JSON.stringify(d.sources.map(x => x.urls[0])), t, t)));
 }
 
 // ---------- API: register a location tier or custom feed ----------
@@ -1571,7 +1677,7 @@ async function addScope(req, env, ctx) {
   }
   await env.DB.prepare(
     "INSERT INTO scopes (key, kind, label, feeds, created_at, last_requested_at) VALUES (?,?,?,?,?,?)"
-  ).bind(def.key, def.kind, def.label, JSON.stringify(def.feeds), t, t).run();
+  ).bind(def.key, def.kind, def.label, JSON.stringify(def.feeds || def.sources.map(x => x.urls[0])), t, t).run();
   // Score it right away so the user isn't staring at "pending" for an hour.
   ctx.waitUntil(runScope(env, def.key).catch(e => console.error("initial run failed", def.key, e.message)));
   return json({ key: def.key, kind: def.kind, label: def.label, preview, isNew: true });
@@ -1622,7 +1728,7 @@ async function runCycle(env, { force = false } = {}) {
   ).bind(t - 14 * 86400).all();
   let used = 0; const done = [];
   for (const s of results || []) {
-    const nFeeds = feedsFor(s.key, s.feeds).length;
+    const nFeeds = sourcesFor(s.key, s.feeds).filter(x => !x.backup).length;
     if (used + nFeeds > budget) break;
     if (!force && s.last_run_at && t - s.last_run_at < 45 * 60) continue;
     // Back off on feeds that keep failing: after 3 failures, only retry every 6 hours.
@@ -1644,38 +1750,113 @@ async function runCycle(env, { force = false } = {}) {
 // Built-in areas always use the feed list in this file, so updating worker.js updates them too.
 // Google News comes and goes from Cloudflare, so it's left out of Actual IQ to keep that day-to-day input
 // stable (it still counts toward Feels like). Bing is kept: it's a state's only general-news source.
-const isSearchFeed = via => /google/i.test(via || "");
-const sourceName = url => {
-  try { const u = new URL(url); return u.hostname.replace(/^(www|feeds|moxie)\./, "") + (u.hostname.includes("google") || u.hostname.includes("bing") ? " search" : ""); }
-  catch { return url.slice(0, 40); }
-};
-function feedsFor(key, stored) {
-  if (key === "world") return WORLD.feeds;
-  if (key === "us") return NATIONAL.feeds;
-  if (key.startsWith("st:")) return stateDef(key.slice(3)).feeds;
-  return JSON.parse(stored || "[]");
+// Headlines fetched through Google News are tagged "[google]" in headlines.via and left out of Actual IQ:
+// Google comes and goes from Cloudflare, and Actual IQ wants stable day-to-day input.
+const GOOGLE_TAG = " [google]";
+const viaName = via => String(via || "").replace(GOOGLE_TAG, "");
+function sourcesFor(key, stored) {
+  if (key === "world") return WORLD.sources;
+  if (key === "us") return NATIONAL.sources;
+  if (key.startsWith("st:")) return stateDef(key.slice(3)).sources;
+  return JSON.parse(stored || "[]").map(u => { let h = u; try { h = new URL(u).hostname.replace(/^www\./, ""); } catch {} return src(h, u); });
 }
+
+// Fetch one source: start from the candidate that worked last time, try at most two per run, remember the
+// first that returns headlines. If none do, the next run starts from the next candidate.
+async function fetchSource(key, source, picks) {
+  const id = `${key}|${source.name}`, n = source.urls.length;
+  const start = Math.min(picks[id] || 0, n - 1);
+  let lastErr = "no headlines";
+  for (let k = 0; k < Math.min(2, n); k++) {
+    const i = (start + k) % n, url = source.urls[i];
+    try {
+      const parsed = parseFeed(await fetchText(url), 60);
+      if (parsed.items.length) {
+        if (i !== (picks[id] || 0)) picks[id] = i, picks._changed = true;
+        return { ok: true, url, parsed };
+      }
+      lastErr = "no items";
+    } catch (e) { lastErr = e.message || "fetch failed"; }
+  }
+  if (n > 1) { picks[id] = (start + Math.min(2, n)) % n; picks._changed = true; }
+  return { ok: false, error: lastErr };
+}
+// Admin: test every candidate feed from the Worker (what matters is whether Cloudflare can read it).
+// Default: World, National and every hand-picked state. Or {"scope":"st:TX"}, or {"urls":["https://…"]}.
+async function checkFeeds(env, body) {
+  let groups;
+  if (Array.isArray(body?.urls)) groups = [{ key: "custom", sources: body.urls.slice(0, 40).map((u, i) => src(`url ${i + 1}`, String(u))) }];
+  else if (body?.scope) {
+    const k = String(body.scope);
+    if (!KEY_RE.test(k) || k.startsWith("feed:")) throw new HttpError(400, "Bad scope");
+    groups = [{ key: k, sources: sourcesFor(k) }];
+  } else groups = [{ key: "world", sources: WORLD.sources }, { key: "us", sources: NATIONAL.sources },
+    ...Object.keys(STATE_LOCAL).map(c => ({ key: `st:${c}`, sources: stateDef(c).sources }))];
+  const picks = await loadPicks(env), t = now();
+  const jobs = [];
+  for (const g of groups) for (const x of g.sources) x.urls.forEach((url, i) => jobs.push({ g, x, url, i }));
+  const results = [];
+  for (let j = 0; j < jobs.length; j += 6) {
+    results.push(...await Promise.all(jobs.slice(j, j + 6).map(async ({ g, x, url, i }) => {
+      try {
+        const p = parseFeed(await fetchText(url), 60);
+        const newest = Math.max(0, ...p.items.map(it => it.published || 0));
+        return { g, x, i, url, ok: p.items.length > 0, items: p.items.length,
+          newestHoursAgo: newest ? Math.round((t - newest) / 360) / 10 : null, sample: p.items.slice(0, 2).map(it => it.title) };
+      } catch (e) { return { g, x, i, url, ok: false, error: e.message }; }
+    })));
+  }
+  const out = {};
+  for (const r of results) {
+    const scope = (out[r.g.key] ||= {});
+    const row = (scope[r.x.name] ||= { backup: !!r.x.backup, working: 0, candidates: [] });
+    const inUse = (picks[`${r.g.key}|${r.x.name}`] || 0) === r.i;
+    const { g, x, i, ...rest } = r;
+    row.candidates.push({ ...rest, ...(inUse ? { inUse: true } : {}) });
+    if (r.ok) row.working++;
+  }
+  const broken = Object.entries(out).flatMap(([k, v]) => Object.entries(v).filter(([, r]) => !r.working).map(([n]) => `${k} · ${n}`));
+  return { checked: results.length, sourcesWithNoWorkingFeed: broken, results: out };
+}
+
+async function loadPicks(env) { try { return JSON.parse((await aiSetting(env, "feed_pick")) || "{}"); } catch { return {}; } }
+async function savePicks(env, picks) { if (picks._changed) { delete picks._changed; await aiSetting(env, "feed_pick", JSON.stringify(picks)); } }
 
 async function runScope(env, key) {
   const s = await env.DB.prepare("SELECT key, feeds FROM scopes WHERE key=?").bind(key).first();
   if (!s) throw new Error("Unknown scope");
-  const feeds = feedsFor(key, s.feeds);
+  const list = sourcesFor(key, s.feeds);
   const limit = Number(env.HEADLINES_PER_SCOPE || 30);
   const t = now();
 
-  const fetched = await Promise.allSettled(feeds.map(f => fetchText(f).then(x => parseFeed(x, 60))));
-  const all = [], errors = [], sources = [];
-  fetched.forEach((r, i) => {
-    const name = sourceName(feeds[i]);
-    if (r.status === "fulfilled") {
-      all.push(...r.value.items.map(it => ({ ...it, source: it.source || r.value.title || "", via: name })));
-      sources.push(`${name}: ${r.value.items.length}`);
-      if (!r.value.items.length) errors.push(`${name}: no items`);
-    } else {
-      const msg = r.reason?.message || "fetch failed";
-      sources.push(`${name}: ${msg}`); errors.push(`${name}: ${msg}`);
+  const picks = await loadPicks(env);
+  const all = [], errors = [], sources = [], status = {};
+  const take = (source, r) => {
+    const name = source.name;
+    if (r.ok) {
+      const search = isSearchUrl(r.url), google = /google\.com/.test(new URL(r.url).hostname);
+      const fresh = r.parsed.items.filter(it => !it.published || it.published > t - 3 * 86400).length;
+      // Direct feeds are labeled with the outlet's name ("Fox News", not the feed's title). Search results
+      // keep the outlet each story came from.
+      all.push(...r.parsed.items.map(it => ({ ...it, search, source: search ? (it.source || name) : name, via: name + (google ? GOOGLE_TAG : "") })));
+      sources.push(`${name}: ${r.parsed.items.length}${source.urls.length > 1 ? ` (${r.url})` : ""}`);
+      status[name] = "ok";
+      return fresh;
     }
-  });
+    sources.push(`${name}: ${r.error}`); errors.push(`${name}: ${r.error}`);
+    status[name] = "down";
+    return 0;
+  };
+  const main = list.filter(x => !x.backup), backups = list.filter(x => x.backup);
+  let fresh = 0;
+  (await Promise.all(main.map(x => fetchSource(key, x, picks)))).forEach((r, i) => { fresh += take(main[i], r); });
+  // Backups (news search) only when the regular sources came back thin.
+  for (const b of backups) {
+    if (fresh >= 15) { status[b.name] = "standby"; continue; }
+    fresh += take(b, await fetchSource(key, b, picks));
+  }
+  await savePicks(env, picks);
+  await env.DB.prepare("UPDATE scopes SET source_status=? WHERE key=?").bind(JSON.stringify(status), key).run();
   const fail = async msg => {
     await env.DB.prepare("UPDATE scopes SET last_run_at=?, fail_count=fail_count+1, last_error=? WHERE key=?")
       .bind(t, String(msg).slice(0, 300), key).run();
@@ -1692,7 +1873,7 @@ async function runScope(env, key) {
     if (k.length < 8) continue;
     const prev = seen.get(k);
     if (!prev) seen.set(k, { ...it, norm: k, dupes: 0 });
-    else if (isSearchFeed(prev.via) && !isSearchFeed(it.via)) seen.set(k, { ...it, norm: k, dupes: prev.dupes + 1 }); // keep the direct copy
+    else if (prev.search && !it.search) seen.set(k, { ...it, norm: k, dupes: prev.dupes + 1 }); // keep the direct copy
     else prev.dupes++;
   }
   const items = [...seen.values()].sort((a, b) => (b.published || 0) - (a.published || 0)).slice(0, limit);
@@ -1756,7 +1937,7 @@ async function runScope(env, key) {
      VALUES (?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(scope, title_hash) DO UPDATE SET last_seen=excluded.last_seen, link=excluded.link,
        dupes=MAX(headlines.dupes, excluded.dupes), summary=COALESCE(excluded.summary, headlines.summary),
-       via=CASE WHEN headlines.via IS NULL OR headlines.via LIKE '%google%' THEN excluded.via ELSE headlines.via END`
+       source=excluded.source, via=excluded.via`
   ).bind(key, it.hash, it.title, it.link, it.source, it.summary || null, it.published, it.dupes, t, t, it.via || null));
   stmts.unshift(...pulse);
   stmts.push(env.DB.prepare("INSERT OR REPLACE INTO readings (scope, ts, mean, n) VALUES (?,?,?,?)").bind(key, t, mean, scored.length));
