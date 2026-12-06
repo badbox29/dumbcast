@@ -134,10 +134,16 @@ const bingNews = q => `https://www.bing.com/news/search?q=${encodeURIComponent(q
 const src = (name, ...urls) => ({ name, urls });
 const WORLD = {
   key: "world", kind: "world", label: "World",
+  // World news as Americans mostly see it: the big US networks' world desks, plus the BBC and NPR.
+  // Google News rarely answers Cloudflare, so it's only a backup.
   sources: [
     src("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
     src("NPR", "https://feeds.npr.org/1004/rss.xml"),
-    src("Google News", `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`),
+    src("Fox News", "https://moxie.foxnews.com/google-publisher/world.xml"),
+    src("ABC News", "https://abcnews.com/abcnews/internationalheadlines", "https://abcnews.go.com/abcnews/internationalheadlines"),
+    src("CBS News", "https://www.cbsnews.com/latest/rss/world"),
+    src("NBC News", "https://feeds.nbcnews.com/nbcnews/public/world"),
+    { ...src("Google News", `https://news.google.com/rss/headlines/section/topic/WORLD?${US}`), backup: true },
   ],
 };
 // The main cable and broadcast newsrooms plus public media: what most Americans actually see.
@@ -161,7 +167,7 @@ const NATIONAL = {
 const STATE_LOCAL = {
   GA: [
     src("FOX 5 Atlanta", "https://www.fox5atlanta.com/rss/category/news", "https://www.fox5atlanta.com/rss/category/local-news", "https://www.fox5atlanta.com/rss.xml"),
-    src("11Alive", "https://www.11alive.com/feeds/syndication/rss/news/local", "https://www.11alive.com/feeds/syndication/rss/news"),
+    src("Atlanta News First", "https://www.atlantanewsfirst.com/arc/outboundfeeds/rss/?outputType=xml", "https://www.atlantanewsfirst.com/arc/outboundfeeds/rss/category/news/?outputType=xml"),
     src("WSB-TV", "https://www.wsbtv.com/arc/outboundfeeds/rss/?outputType=xml", "https://www.wsbtv.com/arc/outboundfeeds/rss/category/news/?outputType=xml"),
   ],
 };
@@ -321,7 +327,10 @@ function parseFeed(xml, limit = 60) {
     const summary = clean(tag(b, "description") || tag(b, "summary") || tag(b, "content")).slice(0, 400);
     const d = Date.parse(clean(tag(b, "pubDate") || tag(b, "published") || tag(b, "updated") || tag(b, "dc:date")));
     if (!title || !link) continue;
-    items.push({ title: title.slice(0, 300), link, source, summary: summary === title ? "" : summary, published: Number.isFinite(d) ? Math.floor(d / 1000) : null });
+    // Some feeds carry bad future dates (Fox News had one 16 hours ahead); treat those as "now" so they don't
+    // sit at the top of every newest-first sort.
+    const pub = Number.isFinite(d) ? Math.min(Math.floor(d / 1000), Math.floor(Date.now() / 1000)) : null;
+    items.push({ title: title.slice(0, 300), link, source, summary: summary === title ? "" : summary, published: pub });
     if (items.length >= limit) break;
   }
   return { title: feedTitle, items };
