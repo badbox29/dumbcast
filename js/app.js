@@ -725,13 +725,13 @@ const Demo = (() => {
       dims: { c: avg("c"), a: avg("a"), o: avg("o"), t: avg("t"), x: avg("x") },
       hotTakes: Math.round(100 * headlines.filter(h => h.o >= 2 || h.c >= 2).length / n), headlines,
       sources: (DEMO_SOURCES[kind] || []).map(([name, backup]) => ({ name, backup: !!backup, status: backup ? "standby" : "ok",
-        n: backup ? 0 : 20 + Math.floor(rand() * 120), avg: backup ? null : Math.round((0.4 + rand() * 2.2 + (/Fox|CNN|MS NOW|FOX 5|11Alive|WSB/.test(name) ? .6 : 0)) * 100) / 100 })),
+        n: backup ? 0 : 20 + Math.floor(rand() * 120), avg: backup ? null : Math.round((0.4 + rand() * 2.2 + (/Fox|CNN|MS NOW|FOX 5|Atlanta News|WSB/.test(name) ? .6 : 0)) * 100) / 100 })),
     };
   }
   const DEMO_SOURCES = {
-    world: [["BBC News"], ["NPR"], ["Google News"]],
+    world: [["BBC News"], ["NPR"], ["Fox News"], ["ABC News"], ["CBS News"], ["NBC News"], ["Google News", true]],
     us: [["Fox News"], ["CNN"], ["MS NOW"], ["ABC News"], ["CBS News"], ["NBC News"], ["NPR"], ["PBS NewsHour"]],
-    st: [["Georgia Recorder"], ["FOX 5 Atlanta"], ["11Alive"], ["WSB-TV"], ["Bing News search", true]],
+    st: [["Georgia Recorder"], ["FOX 5 Atlanta"], ["Atlanta News First"], ["WSB-TV"], ["Bing News search", true]],
   };
   const EVENTS = [
     ["Legislature passes budget after independent cost review", "State legislature", 78, 74, 76, 62, 72, .8, 4, "Lawmakers cited a nonpartisan fiscal analysis and amended the bill after it flagged a shortfall.", ""],
