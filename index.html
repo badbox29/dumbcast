@@ -6,7 +6,7 @@
 <title>DumbCast — News IQ Forecast</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232b4c7e'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle'%3E%F0%9F%A7%A0%3C/text%3E%3C/svg%3E">
 <meta name="theme-color" content="#2b4c7e">
-<link rel="stylesheet" href="css/styles.css?v=2.8.0">
+<link rel="stylesheet" href="css/styles.css?v=3.0.0">
 
 </head>
 <body>
@@ -34,9 +34,16 @@
 </div>
 
 <div class="sheet-bg" id="sheetBg"></div>
-<div class="sheet" id="sheet" role="dialog" aria-label="Locations and feeds">
-  <h2>Locations & feeds <button class="icon-btn" id="closeSettings" aria-label="Close">✕</button></h2>
+<div class="sheet" id="sheet" role="dialog" aria-label="Settings">
+  <h2>Settings <button class="icon-btn" id="closeSettings" aria-label="Close">✕</button></h2>
+  <div class="stabs" id="stabs" role="tablist">
+    <button role="tab" data-p="locations">Locations</button>
+    <button role="tab" data-p="feeds">My Feeds</button>
+    <button role="tab" data-p="connection">Connection</button>
+    <button role="tab" data-p="devices">Devices</button>
+  </div>
 
+  <section class="spane" data-p="locations" role="tabpanel">
   <h4>Your locations</h4>
   <div id="locList"></div>
   <div class="grid2">
@@ -46,8 +53,11 @@
   <div class="hint">DumbCast covers the US for now: World, National and your state.</div>
   <button class="primary" id="addLoc">Add location</button>
   <div class="msg" id="locMsg"></div>
+  </section>
 
+  <section class="spane" data-p="feeds" role="tabpanel">
   <h4>My feeds (RSS / Atom)</h4>
+  <div class="hint">Your own news sources, scored into the My Feeds tab. They never affect the World, National or State readings.</div>
   <div id="feedList"></div>
   <label for="fFeed">Feed URL</label>
   <input id="fFeed" type="url" placeholder="https://example.com/rss.xml" inputmode="url">
@@ -56,7 +66,9 @@
   <button class="primary" id="addFeed">Add feed</button>
   <div class="msg" id="feedMsg"></div>
   <ul class="preview" id="feedPreview"></ul>
+  </section>
 
+  <section class="spane" data-p="devices" role="tabpanel">
   <h4>Move to another device</h4>
   <div class="hint">Copies your locations, feeds and Worker URL as one code. Paste it on the other device to add them there. Nothing is stored on the Worker.</div>
   <div class="grid2">
@@ -69,7 +81,9 @@
     <button class="primary" id="applySetup" type="button">Add to this device</button>
   </div>
   <div class="msg" id="setupMsg"></div>
+  </section>
 
+  <section class="spane" data-p="connection" role="tabpanel">
   <h4>Worker</h4>
   <label for="fWorker">Worker URL</label>
   <input id="fWorker" type="url" inputmode="url" placeholder="https://dumbcast.your-subdomain.workers.dev">
@@ -79,6 +93,7 @@
     <button class="primary" id="saveWorker" type="button">Save</button>
   </div>
   <div class="msg" id="workerMsg"></div>
+  </section>
 </div>
 
 <div class="sheet-bg" id="guideBg"></div>
@@ -93,7 +108,7 @@
   <div id="reportBody"></div>
 </div>
 
-<script src="js/app.js?v=2.9.0"></script>
+<script src="js/app.js?v=3.0.0"></script>
 
 </body>
 </html>

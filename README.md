@@ -29,6 +29,7 @@ the same way as [Rounds](https://github.com/badbox29/rounds).
 - **Actual IQ report** for World, US and each state, with the full method shown, plus a **trend chart**
   (30 days / 90 days / 1 year) with a 7-day trend line, ⚙ markers where the model, prompt or formula changed,
   and the latest measuring-stick check.
+- **Sources card** on every tab: each outlet with its average headline dumbness over the past week.
 - **Custom RSS/Atom feeds**, scored into a personal "My Feeds" reading. They never affect the
   official numbers.
 - **Demo mode** with sample data whenever no Worker is connected.
@@ -208,6 +209,7 @@ roughly $0.06 per area per day.
 | `POST` | `/api/admin/actual` | `{}` start today's Actual IQ, `{"action":"poll"}`, `{"action":"audit"}`, `{"action":"drift"}` (re-score the reference days now), or `{"force":true,"scopes":["us"],"reason":"…"}` to re-run (admin) |
 | `GET` | `/api/admin/status` | Schedule heartbeat, scorer and chosen model, Actual IQ mode, areas with recent problems (admin) |
 | `GET` | `/api/admin/usage` | Tokens and estimated cost, last 30 days (admin) |
+| `POST` | `/api/admin/feeds` | Test candidate feeds from the Worker: `{}` (World, National, hand-picked states), `{"scope":"st:TX"}`, or `{"urls":[…]}` (admin) |
 | `GET` | `/api/admin/calibration` | Same as `/api/calibration`, for curl (admin) |
 | — | Cron `7 * * * *` | Hourly pipeline + daily Actual IQ + weekly audit |
 
@@ -227,33 +229,46 @@ D1 tables, all created automatically:
 | `actual_days` | The published numbers. Re-runs add a revision; originals are never overwritten. | Kept |
 | `actual_audits`, `calibration` | Weekly quality checks | Kept |
 | `actual_reference`, `actual_drift` | Locked reference days and their monthly re-scores (is the measuring stick drifting?) | Kept |
-| `settings` | Chosen Workers AI model and any models marked unusable | Kept |
+| `settings` | Chosen Workers AI model, models marked unusable, and which candidate feed each source is using | Kept |
 | `rate_limits` | Per-IP write timestamps | 1 day |
 
 ## News sources
 
+DumbCast measures **mainstream** news, the headlines most people actually see, not the best-behaved news available.
+
 | Area | Sources (fetched hourly) |
 |---|---|
-| World | BBC World, NPR World, Google News World |
-| National | NPR, CBS News, Fox News, PBS NewsHour, The Hill, Google News Top Stories |
-| State | That state's statehouse newsroom (mostly the nonprofit States Newsroom network; CalMatters, CT Mirror, VTDigger, Civil Beat, Mississippi Today, WyoFile), Bing News search, Google News search |
+| World | BBC News, NPR, Google News World |
+| National | Fox News, CNN, MS NOW, ABC News, CBS News, NBC News, NPR, PBS NewsHour |
+| State, hand-picked (Georgia so far) | The statehouse newsroom, plus local TV newsrooms from different networks (Georgia: FOX 5 Atlanta, 11Alive, WSB-TV). News search is only a backup, fetched when those come back thin. |
+| Other states | The statehouse newsroom (mostly the nonprofit States Newsroom network; CalMatters, CT Mirror, VTDigger, Civil Beat, Mississippi Today, WyoFile), plus Bing and Google News search |
 
-Google News, and sometimes Bing, refuse or time out on requests from Cloudflare. That's why every area has
-direct feeds and the search feeds are extras. A custom domain doesn't help, because outbound requests still
-come from Cloudflare's IPs. Texas, Illinois, New York, Delaware, Massachusetts and DC have no statehouse feed
-listed yet, so they rely on search. Add one in `STATE_FEEDS` in `worker.js`.
+Each tab's **Sources** card in the app lists its outlets with their average headline dumbness over the past week.
 
-**Balance:** the national mix runs left to right of center on purpose. Statehouse newsrooms focus on
-government decisions, which is what Actual IQ scores, but the States Newsroom network is generally seen as
-left-leaning. The neutrality rules in the prompt, the mixed search feeds, and the weekly audit are the
-counterweights. If a state's readings look lopsided, add a second local source.
+**How sources are defined:** in `worker.js`, each source is a name plus one or more candidate feed addresses
+(`WORLD`, `NATIONAL`, `STATE_LOCAL`, `STATE_FEEDS`). Station sites move their feeds around, so the Worker tries
+the candidates in order, remembers the first one that returns headlines, and moves on by itself if it stops
+working. CNN stopped updating its own RSS feeds in 2024, so CNN comes from news search limited to cnn.com.
 
-Check what each source returned on the last run:
+**Adding a state's local TV:** pick two or three local newsrooms from different networks (Wikipedia's lists
+of ABC, CBS, NBC and Fox affiliates by market are a good start), add them to `STATE_LOCAL` with their candidate
+feed URLs, deploy, and test them from the Worker:
 
 ```bash
-curl -X POST $W/api/admin/run -H "Authorization: Bearer $T"
-# → "sources": ["georgiarecorder.com: 9", "bing.com search: 10", "news.google.com search: Feed returned HTTP 503"]
+curl -X POST $W/api/admin/feeds -H "Authorization: Bearer $T" -H 'content-type: application/json' -d '{}'
+#   → every candidate for World, National and the hand-picked states: working or not, item count, newest story, sample titles
+curl -X POST $W/api/admin/feeds -H "Authorization: Bearer $T" -H 'content-type: application/json' -d '{"scope":"st:TX"}'
+curl -X POST $W/api/admin/feeds -H "Authorization: Bearer $T" -H 'content-type: application/json' -d '{"urls":["https://example.com/rss"]}'
 ```
+
+Testing from the Worker matters: some sites block Cloudflare, and Google News often refuses it. A custom
+domain doesn't help, because outbound requests still come from Cloudflare's IPs. Headlines that came through
+Google are left out of Actual IQ, so its day-to-day input stays stable.
+
+**Balance:** National pairs Fox with CNN and MS NOW and adds the three broadcast networks and public media.
+Statehouse newsrooms focus on government decisions, which is what Actual IQ scores; the States Newsroom
+network is generally seen as left-leaning, and local TV, the neutrality rules in the prompt, and the weekly
+audit are the counterweights.
 
 ## Notes
 

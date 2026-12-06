@@ -17,15 +17,17 @@ positions involved.
 - **Stable inputs:** Google News items are left out of Actual IQ, since Google answers Cloudflare only
   intermittently and would change the input mix from day to day. When a story arrives from both Google and a
   direct feed, the direct copy is kept. Google still counts toward Feels like.
-- **Sources:** direct outlet feeds (national: NPR, CBS, Fox News, PBS NewsHour, The Hill; states: a
-  statehouse newsroom) plus Bing and Google News search where they respond. See the README.
+- **Sources:** mainstream outlets. National: Fox News, CNN, MS NOW, ABC, CBS, NBC, NPR and PBS NewsHour.
+  States: a statehouse newsroom plus local TV newsrooms where they've been hand-picked, or news search
+  where they haven't. Sports, weather and crime-blotter items rarely qualify as reasoning events, so
+  mainstream feeds don't drag Actual IQ around; they show up in Feels like, where they belong. See the README.
 - **Per item:** outlet, headline, and snippet. Search-feed snippets often list related coverage from
   other outlets, which helps show corroboration.
 - **Full article text is not used.** That's a deliberate tradeoff for paywalls, publisher terms, and
   cost. The model is told to lower its confidence and to exclude events it can't evaluate.
 - A scope with fewer than 8 items is skipped for the day and recorded as skipped.
 
-## Event processing (Claude Haiku 5.5, temperature 0)
+## Event processing (Claude Haiku 5.5)
 
 1. **Cluster** items into underlying events, one per real-world happening. Each item belongs to at
    most one event.
