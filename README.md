@@ -13,8 +13,11 @@ A weather app for the news, covering the US for now: **World**, **National**, yo
 - **Feels like** is computed every hour. It measures how dumb the headlines *sound* compared with
   that area's normal, starting from Actual IQ: `Feels like = Actual IQ − 15 × z`.
 
-No build tools, no npm, no framework. Static files on GitHub Pages and a Cloudflare Worker, set up
-the same way as [Rounds](https://github.com/badbox29/rounds).
+No build tools, no npm, no framework. Static files on GitHub Pages and a Cloudflare Worker.
+
+---
+
+## Demo [https://badbox29.github.io/dumbcast](here)
 
 ---
 
