@@ -27,6 +27,8 @@ body::before {
   /* Full height: the whole page scrolls together (no inner scroll box). */
   .col-headlines { border-radius: var(--r); }
   .col-headlines > .card { margin-top: 0; }
+  .col-headlines > .card + .card { margin-top: 14px; }
+  .card.sources .src-row { grid-template-columns: minmax(0, 1fr) 180px 34px; }
   /* Pinned filter row: same frosted glass as the card, with a hairline divider instead of a dark band. */
   .col-headlines .filters { position: sticky; top: 0; z-index: 1; margin: 0 -14px 4px; padding: 10px 14px 10px;
     /* Opaque so rows don't show through, but the same color the card has where it pins: the top of the sky + 12% white. */
@@ -204,3 +206,21 @@ textarea { width: 100%; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, mono
 .pulse-legend i { flex: 1; max-width: 160px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, #4fe3f0 70%, #6c8fc9), #6c8fc9, color-mix(in srgb, #ff6b5e 85%, #6c8fc9)); }
 .pulse-prog { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); margin-top: 8px; overflow: hidden; }
 .pulse-prog i { display: block; height: 100%; background: rgba(255,255,255,.55); }
+
+/* Sources card: outlet, average-dumbness bar, number. */
+.src-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 34px; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.07); }
+.card.sources .tile-d + .src-row { border-top: 0; }
+.src-row.dim { opacity: .55; }
+.src-name { font-size: 14px; min-width: 0; }
+.src-name small { display: block; font-size: 11px; color: var(--faint); }
+.src-row .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+.src-row .bar i { display: block; height: 100%; border-radius: 3px; }
+.src-row .num { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.card.sources .tile-d { margin-bottom: 4px; }
+
+/* Settings tabs */
+.stabs { display: flex; gap: 4px; padding: 4px; margin: 4px 0 6px; border-radius: 12px; background: #141b29; position: sticky; top: 0; z-index: 2; }
+.stabs button { flex: 1; border: 0; border-radius: 9px; padding: 8px 4px; font: inherit; font-size: 13px; color: var(--faint); background: transparent; cursor: pointer; white-space: nowrap; }
+.stabs button.on { background: rgba(255,255,255,.16); color: var(--text); font-weight: 600; }
+.spane[hidden] { display: none; }
+#demo { cursor: pointer; }
