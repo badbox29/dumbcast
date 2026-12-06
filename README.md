@@ -238,9 +238,9 @@ DumbCast measures **mainstream** news, the headlines most people actually see, n
 
 | Area | Sources (fetched hourly) |
 |---|---|
-| World | BBC News, NPR, Google News World |
+| World | BBC News, NPR, and the world desks of Fox News, ABC News, CBS News and NBC News. Google News World is a backup (it rarely answers Cloudflare). |
 | National | Fox News, CNN, MS NOW, ABC News, CBS News, NBC News, NPR, PBS NewsHour |
-| State, hand-picked (Georgia so far) | The statehouse newsroom, plus local TV newsrooms from different networks (Georgia: FOX 5 Atlanta, 11Alive, WSB-TV). News search is only a backup, fetched when those come back thin. |
+| State, hand-picked (Georgia so far) | The statehouse newsroom, plus local TV newsrooms from different networks (Georgia: FOX 5 Atlanta, Atlanta News First, WSB-TV). News search is only a backup, fetched when those come back thin. |
 | Other states | The statehouse newsroom (mostly the nonprofit States Newsroom network; CalMatters, CT Mirror, VTDigger, Civil Beat, Mississippi Today, WyoFile), plus Bing and Google News search |
 
 Each tab's **Sources** card in the app lists its outlets with their average headline dumbness over the past week.
