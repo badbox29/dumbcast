@@ -131,8 +131,8 @@ both that the URL is a DumbCast Worker and that this site is in its `ALLOWED_ORI
 If someone else runs DumbCast from your Pages site against their own Worker, they add
 `https://badbox29.github.io` to *their* Worker's `ALLOWED_ORIGINS`.
 
-> **Shared origin:** apps under `badbox29.github.io` share one `localStorage`. DumbCast prefixes
-> every key with `dumbcast:`, so it won't collide with Rounds or Refectory.
+> **Shared origin:** apps under the same GitHub Pages domain share one `localStorage`. DumbCast prefixes
+> every key with `dumbcast:`, so it won't collide with other apps hosted there.
 
 ### 7. First data
 
@@ -191,8 +191,7 @@ roughly $0.06 per area per day.
   headlines go to the model inside a delimited data block. The model's JSON is checked against a
   strict schema before anything is stored.
 - **No accounts and no personal data server-side.** Saved places, feeds and the Worker URL live in
-  the browser. If cross-device sync becomes worth having, Rounds' `auth.js` and its Worker routes
-  drop in: guest by default, with token or Google as an upgrade.
+  the browser. To move them to another device, use ⚙︎ Settings → Devices.
 
 ---
 
